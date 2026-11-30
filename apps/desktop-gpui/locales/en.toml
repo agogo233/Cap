@@ -1090,6 +1090,17 @@ screenshots_description = "Your screenshots will appear here. Take a screenshot 
 view_all_recordings = "View All Recordings"
 view_all_screenshots = "View All Screenshots"
 
+[main.link_start]
+camera = { text = "Camera: {name}", context = "{name} is a camera name." }
+instant = { text = "Instant mode: {target}", context = "{target} is a display or window name." }
+microphone = { text = "Microphone: {name}", context = "{name} is a microphone name." }
+none = { text = "None", context = "Shown in place of a microphone or camera name when none is used." }
+requested = "A link wants to start a recording."
+start = "Start recording"
+studio = { text = "Studio mode: {target}", context = "{target} is a display or window name." }
+system_audio = "System audio: on"
+title = "Start recording?"
+
 [main.mic_warning]
 body = "This recording will not include your voice. Select a microphone, or continue without one."
 dont_show_again = "Don't show again"
@@ -1149,6 +1160,7 @@ title = "Incomplete Recording"
 [main.recovery.error]
 nothing_saved = { text = "No video was saved before this recording stopped, so there is nothing to recover. Its files are still in {path}.", context = "{path} is a folder path." }
 rebuild_failed = { text = "Cap could not rebuild this recording ({error}). Nothing was deleted, and the original files are in {path}.", context = "{error} is a technical error message, usually in English. {path} is a folder path." }
+still_recording = { text = "Another Cap process is still recording this. Try again when that recording stops.", context = "Shown when the Cap command line or another copy of Cap is recording into this project." }
 storage = { text = "There is not enough free space to recover this recording ({error}). Free up some space and press Recover again. Nothing was deleted, and the files are in {path}.", context = "{error} is a technical error message, usually in English. {path} is a folder path." }
 
 [main.sign_in]
@@ -1565,6 +1577,10 @@ studio = "Highest quality local recording for editing later."
 subtitle = "Select how you want to capture your screen"
 title = "Choose Recording Mode"
 
+[dialog.saving]
+in_background = "Your recording is still saving and will appear in your library when it is done. You can start a new recording now."
+title = "Still saving"
+
 [dialog.storage]
 stopped_kept = "Recording stopped because storage is low. Your recording files were kept. Free up space, then recover the recording below."
 stopped_saved = "Recording stopped because storage is low. Your recording was saved."
@@ -1926,6 +1942,7 @@ failed = "Upload needs attention"
 paused = "Upload paused"
 prepared = "Upload prepared"
 processing = "Processing upload"
+replaced = "Replaced on the web"
 retrying = "Upload will retry"
 sign_in = "Sign in to retry upload"
 uploaded = "Uploaded"
@@ -3430,6 +3447,12 @@ title = "Markers"
 [ui]
 coming_soon = "Coming Soon"
 
+[ui.caption]
+close = "Close"
+maximize = "Maximize"
+minimize = "Minimize"
+restore = "Restore Down"
+
 [ui.selection]
 audio = { one = "{count} audio segment selected", other = "{count} audio segments selected" }
 caption = { one = "{count} caption segment selected", other = "{count} caption segments selected" }
@@ -3532,6 +3555,7 @@ offline = { text = "offline", context = "Shown under a recording whose upload is
 authentication_expired = "Authentication expired"
 no_audio_intent_review = "This older recording has no saved audio intent; review it before retrying"
 legacy_no_account = "This older upload has no saved account and audio intent. Its local recording is preserved."
+replaced_on_web = "Replaced on the web. Your recording is still on this computer."
 verification_timed_out = "Cloud verification timed out; the local recording is preserved"
 verification_failed_retry = "Cloud verification failed; the saved recording will upload again"
 must_save_first = "Recording must be saved locally before its upload can resume"
@@ -3578,6 +3602,7 @@ stop = "Stop"
 keep_recording = "Keep recording"
 resume = "Resume"
 still_there = "Still there?"
+resumed = "Resumed after sleep"
 untitled = { text = "Meeting", context = "Fallback title for a meeting without one." }
 open_notes = "Open notes"
 call_ended = { text = "Call ended", context = "Floating indicator after the call ends; the countdown to the automatic stop shows beside it." }
@@ -3593,11 +3618,13 @@ system_permission = "Computer audio access is off"
 system_unsupported = "Computer audio isn't available here"
 system_no_audio = "No sound from the call"
 system_failed = "Computer audio stopped"
+system_opening = "Retrying computer audio"
 not_hearing = { text = "Not hearing {app}", context = "Short status in the recording indicator. {app} is the meeting app, like Zoom." }
 disk_full = "Disk almost full"
 sign_in = "Sign in to finish the transcript"
 offline = "Offline, the audio is saved"
 cloud_local = "Transcribing on this computer"
+cloud_limit = "Today's cloud transcription is used up"
 words_missing = "Some words may be missing"
 
 [meeting.shortcuts]
@@ -3795,6 +3822,7 @@ choose_calendars = { one = "{count} calendar", other = "Choose from {count} cale
 waiting_for_access = "Waiting for calendar access..."
 retry = "Retry"
 remove = "Remove"
+disconnect = "Disconnect"
 open_settings = "Open System Settings"
 allow_access = "Allow access"
 access_needed = "Cap needs your permission to read these calendars."
@@ -4194,6 +4222,8 @@ call_ended = { text = "Call ended. Stopping in {time}", context = "{time} is a c
 inactive = { text = "No one has spoken for a while. Stopping in {time}", context = "{time} is a countdown such as 0:45." }
 keep_recording = "Keep recording"
 stopped_quiet = "Stopped after a quiet spell"
+stopped_asleep = "Stopped while the computer was asleep"
+resumed_asleep = "Resumed after the computer slept"
 record_more = "Record more"
 set_up = "Set up"
 error_start = "Recording couldn't start."
@@ -4212,6 +4242,7 @@ mic_silent = "Your microphone is silent. Check that it isn't muted."
 tap_unsupported = "This computer can't capture call audio, so only your microphone is recorded."
 no_call_audio = "No sound is arriving from the call."
 failed = { text = "Something went wrong with the audio: {reason}", context = "{reason} is a technical message, usually in English." }
+system_opening = { text = "Cap couldn't open the audio device and is trying again.", context = "Banner while recording a meeting on Windows: the computer audio device did not open in time." }
 no_model = "Download a transcription model to see a live transcript."
 open_settings = "Open settings"
 mic_not_working = { text = "Your microphone stopped sending sound. Check that it is still connected.", context = "Banner while recording a meeting." }
@@ -4220,6 +4251,8 @@ disk_full = "Your disk is almost full. Free some space so Cap can keep saving th
 sign_in_again = "Sign in again to finish the transcript. Cap is keeping the audio."
 offline_catching_up = "You're offline. Cap is saving the audio and will finish the transcript when you're back."
 cloud_local = "Cap Cloud isn't answering, so this computer is transcribing for now."
+cloud_limit_waiting = "You've used today's cloud transcription. Cap is saving the audio and will finish the transcript when it resets."
+cloud_limit_local = "You've used today's cloud transcription, so this computer is transcribing until it resets."
 words_missing = { text = "Cap couldn't transcribe part of this meeting, so some words may be missing.", context = "Shown while recording when words were lost and the meeting keeps no audio to recover them from." }
 
 [documents.ask]
@@ -4245,6 +4278,8 @@ connect = "Connect"
 cancel = "Cancel"
 try_again = "Try again"
 connected = "Connected"
+disconnected = "Disconnected from this computer."
+google_remove_access = "Remove Cap from your Google Account"
 waiting = "Finish signing in in your browser..."
 finishing = "Finishing..."
 error_not_configured = "Signing in is not available in this build."
@@ -4257,7 +4292,12 @@ error_rejected = "The sign-in did not go through. Try again."
 engine = "Transcribe"
 setup = "Setup"
 setup_description = "Go through permissions, transcription and calendars again."
+[documents.a11y]
+collapsed = "Collapsed"
+expanded = "Expanded"
+
 [documents.home]
+clear_search = "Clear search"
 trash_count = { text = "Trash · {count}", context = "Link at the bottom of the notes list. {count} is how many notes are in the trash." }
 recording_now = "Recording"
 notes = "Notes"
@@ -4273,6 +4313,7 @@ calendar_settings = "Calendar settings"
 empty_title = "Your notes will appear here"
 empty_body = "Press Start notes when a meeting begins. Cap listens and writes it up when you stop."
 just_you = "Just you"
+people = { one = "{count} person", other = "{count} people", context = "Notes list, a meeting note with no call app and no names: how many people the transcript heard (two or more)." }
 note = "Note"
 start_notes = { text = "Start notes", context = "Primary button on the notes home: starts recording a new meeting note right away." }
 
@@ -4307,11 +4348,6 @@ try_free = "Sign in to try it free"
 write = "Write my notes"
 too_short = "This call was too short to write up."
 unavailable_title = "Cap AI notes aren't available on this server"
-free_left = { one = "{count} free note left", other = "{count} free notes left" }
-
-[cap_ai.footer]
-last = "Written by Cap AI. That was your last free note"
-left = { one = "Written by Cap AI. {count} free note left", other = "Written by Cap AI. {count} free notes left" }
 
 [cap_ai.live]
 sign_in = "Sign in and Cap AI writes this up when the meeting ends"
@@ -4322,6 +4358,11 @@ upgrade = "With Cap Pro, Cap AI writes this up when the meeting ends"
 several = { text = "{a}, {b} and others", context = "First names of people on a call when there are four or more." }
 three = { text = "{a}, {b} and {c}", context = "First names of three people on a call." }
 two = { text = "{a} and {b}", context = "First names of two people on a call." }
+
+[cap_ai.row]
+left = { one = "{count} free Cap\u00A0AI note left", other = "{count} free Cap\u00A0AI notes left", context = "Cap Pro row at the foot of the Notes sidebar: Cap AI write-ups left free on this account, next to a Get Cap Pro button. Local notes stay free and unlimited, so always say Cap AI notes. May wrap to two lines. Keep the non-breaking spaces in Cap AI and Cap Pro so the names never split." }
+pro = { text = "Cap\u00A0AI notes are part of Cap\u00A0Pro", context = "Cap Pro row in the Notes sidebar when the free Cap AI notes are used up or not known yet, next to a Get Cap Pro button. May wrap to two lines. Keep the non-breaking spaces in Cap AI and Cap Pro so the names never split." }
+signed_out = { text = "Try Cap\u00A0AI notes free", context = "Cap Pro row in the Notes sidebar for someone signed out, next to a Sign in button. May wrap to two lines. Keep the non-breaking spaces in Cap AI and Cap Pro so the names never split." }
 
 [cap_ai.settings]
 get_pro = "Get Cap Pro"

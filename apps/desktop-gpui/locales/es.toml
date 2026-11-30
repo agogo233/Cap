@@ -1088,6 +1088,17 @@ screenshots_description = "Tus capturas de pantalla aparecerán aquí. ¡Haz una
 view_all_recordings = "Ver todas las grabaciones"
 view_all_screenshots = "Ver todas las capturas"
 
+[main.link_start]
+camera = "Cámara: {name}"
+instant = "Modo Instant: {target}"
+microphone = "Micrófono: {name}"
+none = "Ninguno"
+requested = "Un enlace quiere iniciar una grabación."
+start = "Iniciar grabación"
+studio = "Modo Studio: {target}"
+system_audio = "Audio del sistema: activado"
+title = "¿Iniciar la grabación?"
+
 [main.mic_warning]
 body = "Esta grabación no incluirá tu voz. Selecciona un micrófono o continúa sin él."
 dont_show_again = "No volver a mostrar"
@@ -1147,6 +1158,7 @@ title = "Grabación incompleta"
 [main.recovery.error]
 nothing_saved = "No se guardó ningún vídeo antes de que se detuviera esta grabación, así que no hay nada que recuperar. Sus archivos siguen en {path}."
 rebuild_failed = "Cap no pudo reconstruir esta grabación ({error}). No se ha eliminado nada y los archivos originales están en {path}."
+still_recording = "Otro proceso de Cap todavía está grabando esto. Vuelve a intentarlo cuando termine esa grabación."
 storage = "No hay suficiente espacio libre para recuperar esta grabación ({error}). Libera espacio y vuelve a pulsar Recuperar. No se ha eliminado nada y los archivos están en {path}."
 
 [main.sign_in]
@@ -1563,6 +1575,10 @@ studio = "Grabación local de máxima calidad para editar después."
 subtitle = "Elige cómo quieres capturar tu pantalla"
 title = "Elegir modo de grabación"
 
+[dialog.saving]
+in_background = "Tu grabación todavía se está guardando y aparecerá en tu biblioteca cuando termine. Ya puedes iniciar una nueva grabación."
+title = "Todavía se está guardando"
+
 [dialog.storage]
 stopped_kept = "La grabación se detuvo porque queda poco espacio. Tus archivos de grabación se conservaron. Libera espacio y recupera la grabación abajo."
 stopped_saved = "La grabación se detuvo porque queda poco espacio. Tu grabación se guardó."
@@ -1924,6 +1940,7 @@ failed = "La subida necesita atención"
 paused = "Subida en pausa"
 prepared = "Subida preparada"
 processing = "Procesando la subida"
+replaced = "Reemplazada en la web"
 retrying = "La subida se reintentará"
 sign_in = "Inicia sesión para reintentar la subida"
 uploaded = "Subido"
@@ -3428,6 +3445,12 @@ title = "Marcadores"
 [ui]
 coming_soon = "Próximamente"
 
+[ui.caption]
+close = "Cerrar"
+maximize = "Maximizar"
+minimize = "Minimizar"
+restore = "Restaurar"
+
 [ui.selection]
 audio = { one = "{count} segmento de audio seleccionado", other = "{count} segmentos de audio seleccionados" }
 caption = { one = "{count} segmento de subtítulos seleccionado", other = "{count} segmentos de subtítulos seleccionados" }
@@ -3530,6 +3553,7 @@ offline = "Sin conexión"
 authentication_expired = "La autenticación ha caducado"
 no_audio_intent_review = "Esta grabación antigua no tiene guardada la configuración de audio; revísala antes de reintentarlo"
 legacy_no_account = "Esta subida antigua no tiene guardadas la cuenta ni la configuración de audio. Su grabación local se conserva."
+replaced_on_web = "Reemplazada en la web. Tu grabación sigue en este ordenador."
 verification_timed_out = "Se agotó el tiempo de la verificación en la nube; la grabación local se conserva"
 verification_failed_retry = "La verificación en la nube ha fallado; la grabación guardada se volverá a subir"
 must_save_first = "La grabación debe guardarse localmente antes de reanudar su subida"
@@ -3576,6 +3600,7 @@ stop = "Detener"
 keep_recording = "Seguir grabando"
 resume = "Reanudar"
 still_there = "¿Sigues ahí?"
+resumed = "Reanudado tras el reposo"
 untitled = "Reunión"
 open_notes = "Abrir notas"
 call_ended = "Llamada finalizada"
@@ -3591,11 +3616,13 @@ system_permission = "El acceso al audio del ordenador está desactivado"
 system_unsupported = "El audio del ordenador no está disponible aquí"
 system_no_audio = "No llega sonido de la llamada"
 system_failed = "El audio del ordenador se detuvo"
+system_opening = "Reintentando el audio del ordenador"
 not_hearing = "No se oye {app}"
 disk_full = "Disco casi lleno"
 sign_in = "Inicia sesión para terminar la transcripción"
 offline = "Sin conexión, el audio está guardado"
 cloud_local = "Transcribiendo en este ordenador"
+cloud_limit = "Transcripción en la nube agotada por hoy"
 words_missing = "Pueden faltar palabras"
 
 [meeting.shortcuts]
@@ -3793,6 +3820,7 @@ choose_calendars = { one = "{count} calendario", other = "Elegir entre {count} c
 waiting_for_access = "Esperando acceso al calendario..."
 retry = "Reintentar"
 remove = "Quitar"
+disconnect = "Desconectar"
 open_settings = "Abrir Ajustes del Sistema"
 allow_access = "Permitir acceso"
 access_needed = "Cap necesita tu permiso para leer estos calendarios."
@@ -4192,6 +4220,8 @@ call_ended = "La llamada terminó. Se detiene en {time}"
 inactive = "Nadie ha hablado en un rato. Se detiene en {time}"
 keep_recording = "Seguir grabando"
 stopped_quiet = "Se detuvo tras un rato de silencio"
+stopped_asleep = "Se detuvo mientras el ordenador estaba en reposo"
+resumed_asleep = "Se reanudó después del reposo del ordenador"
 record_more = "Grabar más"
 set_up = "Configurar"
 error_start = "No se pudo iniciar la grabación."
@@ -4210,6 +4240,7 @@ mic_silent = "Tu micrófono está en silencio. Comprueba que no esté silenciado
 tap_unsupported = "Este ordenador no puede capturar el audio de la llamada, así que solo se graba tu micrófono."
 no_call_audio = "No llega sonido de la llamada."
 failed = "Algo falló con el audio: {reason}"
+system_opening = "Cap no pudo abrir el dispositivo de audio y lo está intentando de nuevo."
 no_model = "Descarga un modelo de transcripción para ver la transcripción en directo."
 open_settings = "Abrir ajustes"
 mic_not_working = "Tu micrófono dejó de enviar sonido. Comprueba que siga conectado."
@@ -4218,6 +4249,8 @@ disk_full = "Tu disco está casi lleno. Libera espacio para que Cap siga guardan
 sign_in_again = "Vuelve a iniciar sesión para terminar la transcripción. Cap conserva el audio."
 offline_catching_up = "Estás sin conexión. Cap guarda el audio y terminará la transcripción cuando vuelvas."
 cloud_local = "Cap Cloud no responde, así que por ahora transcribe este ordenador."
+cloud_limit_waiting = "Has agotado la transcripción en la nube de hoy. Cap guarda el audio y terminará la transcripción cuando se restablezca."
+cloud_limit_local = "Has agotado la transcripción en la nube de hoy, así que este ordenador transcribe hasta que se restablezca."
 words_missing = "Cap no pudo transcribir parte de esta reunión, así que pueden faltar algunas palabras."
 
 [documents.ask]
@@ -4243,6 +4276,8 @@ connect = "Conectar"
 cancel = "Cancelar"
 try_again = "Reintentar"
 connected = "Conectado"
+disconnected = "Desconectado en este ordenador."
+google_remove_access = "Quitar Cap de tu cuenta de Google"
 waiting = "Termina de iniciar sesión en el navegador..."
 finishing = "Terminando..."
 error_not_configured = "Iniciar sesión no está disponible en esta versión."
@@ -4255,7 +4290,12 @@ error_rejected = "El inicio de sesión no se completó. Vuelve a intentarlo."
 engine = "Transcribir"
 setup = "Configuración"
 setup_description = "Repasa de nuevo los permisos, la transcripción y los calendarios."
+[documents.a11y]
+collapsed = "Contraído"
+expanded = "Expandido"
+
 [documents.home]
+clear_search = "Borrar búsqueda"
 trash_count = "Papelera · {count}"
 recording_now = "Grabando"
 notes = "Notas"
@@ -4271,6 +4311,7 @@ calendar_settings = "Ajustes del calendario"
 empty_title = "Tus notas aparecerán aquí"
 empty_body = "Pulsa Empezar notas cuando empiece una reunión. Cap escucha y la resume cuando paras."
 just_you = "Solo tú"
+people = { one = "{count} persona", other = "{count} personas" }
 note = "Nota"
 start_notes = "Empezar notas"
 
@@ -4305,11 +4346,6 @@ try_free = "Inicia sesión y pruébalo gratis"
 write = "Escribir mis notas"
 too_short = "Esta llamada fue demasiado corta para redactarla."
 unavailable_title = "Las notas de Cap AI no están disponibles en este servidor"
-free_left = { one = "Te queda {count} nota gratis", other = "Te quedan {count} notas gratis" }
-
-[cap_ai.footer]
-last = "Escrito por Cap AI. Era tu última nota gratis"
-left = { one = "Escrito por Cap AI. Te queda {count} nota gratis", other = "Escrito por Cap AI. Te quedan {count} notas gratis" }
 
 [cap_ai.live]
 sign_in = "Inicia sesión y Cap AI redactará esto cuando termine la reunión"
@@ -4320,6 +4356,11 @@ upgrade = "Con Cap Pro, Cap AI redacta esto cuando termina la reunión"
 several = "{a}, {b} y otros"
 three = "{a}, {b} y {c}"
 two = "{a} y {b}"
+
+[cap_ai.row]
+left = { one = "Te queda {count} nota de Cap\u00A0AI gratis", other = "Te quedan {count} notas de Cap\u00A0AI gratis" }
+pro = "Las notas de Cap\u00A0AI son parte de Cap\u00A0Pro"
+signed_out = "Prueba gratis las notas de Cap\u00A0AI"
 
 [cap_ai.settings]
 get_pro = "Obtener Cap Pro"

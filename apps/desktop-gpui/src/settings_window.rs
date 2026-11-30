@@ -2182,6 +2182,8 @@ impl SettingsWindow {
             .px(px(4.))
             .py(px(6.))
             .rounded(px(8.))
+            .role(gpui::Role::Button)
+            .aria_label(account_name(signed_in, self.user_profile.as_ref()))
             .cursor_pointer()
             .hover(move |style| style.bg(theme.settings_hover()))
             .active(move |style| style.bg(theme.settings_selection()))
@@ -2345,6 +2347,8 @@ impl SettingsWindow {
             .child(
                 div()
                     .id("settings-previous-versions")
+                    .role(gpui::Role::Link)
+                    .aria_label(tr::settings::sidebar::previous_versions())
                     .child(tr::settings::sidebar::previous_versions())
                     .hover(|style| style.text_color(theme.settings_text()))
                     .on_click(|_, _, cx| cx.open_url("https://cap.so/download/versions")),
@@ -2352,6 +2356,8 @@ impl SettingsWindow {
             .child(
                 div()
                     .id("settings-check-updates")
+                    .role(gpui::Role::Button)
+                    .aria_label(update_label.clone())
                     .max_w_full()
                     .truncate()
                     .cursor_pointer()
@@ -2401,6 +2407,7 @@ impl SettingsWindow {
                     )
                     .full_width()
                     .height(px(34.))
+                    .exposed()
                 })
             })
     }
@@ -2430,6 +2437,7 @@ impl SettingsWindow {
                 this.plan_refresh_pending = false;
                 this.plan_refresh_failed = !matches!(result, Ok(Ok(())));
                 this.has_cap_pro = store::auth_snapshot().is_upgraded();
+                crate::meetings_ui::cap_ai::account_changed(cx);
                 cx.notify();
                 window.refresh();
             })
@@ -2444,6 +2452,7 @@ impl SettingsWindow {
             tracing::error!("failed to clear the auth session");
             return false;
         }
+        crate::meetings_ui::cap_ai::account_changed(cx);
         self.has_cap_pro = store::auth_snapshot().is_upgraded();
         self.instant_quality_notice = None;
         if !store::set_store_value("user_profile", Value::Null) {
