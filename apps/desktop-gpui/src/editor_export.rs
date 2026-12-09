@@ -952,44 +952,6 @@ fn decode_jpeg_bytes(bytes: &[u8]) -> Option<Arc<RenderImage>> {
 }
 
 impl EditorWindow {
-    pub(crate) fn render_reupload_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .rounded(px(8.))
-            .bg(Hsla::from(self.theme.blue_3))
-            .border_1()
-            .border_color(Hsla::from(self.theme.blue_5))
-            .child(
-                ui::EditorButton::plain(&self.theme, "editor-reupload")
-                    .left_icon("icons/cloud-upload.svg")
-                    .label(tr::editor::export::reupload())
-                    .tooltip(
-                        &self.theme,
-                        if has_transparent_background(&self.project) {
-                            tr::editor::export::reupload_transparent()
-                        } else {
-                            tr::editor::export::reupload_tooltip()
-                        },
-                    )
-                    .disabled(!self.project_ready() || has_transparent_background(&self.project))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if !this.project_ready() {
-                            return;
-                        }
-                        this.open_export(window, cx);
-                        if !has_transparent_background(&this.project)
-                            && let Some(ui) = this.export.as_mut()
-                        {
-                            ui.set_destination(ExportDestination::Link);
-                            ui.format = ExportFormatKind::Mp4;
-                            ui.cursor_only = false;
-                        }
-                        this.normalize_loaded_export_options();
-                        this.refresh_export_preview(window, cx);
-                        cx.notify();
-                    })),
-            )
-    }
-
     pub(crate) fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.playing {
             self.toggle_play_from_crop(cx);
