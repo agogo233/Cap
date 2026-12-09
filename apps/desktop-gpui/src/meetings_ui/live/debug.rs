@@ -12,8 +12,8 @@ use gpui::App;
 
 use super::Live;
 use crate::meetings::{
-    ActiveMeeting, ActiveState, CalendarEvent, EngineStatus, MeetingWarning,
-    SourceHealth, SourceState, StartSource, StopReason,
+    ActiveMeeting, ActiveState, CalendarEvent, EngineStatus, MeetingWarning, SourceHealth,
+    SourceState, StartSource, StopReason,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -155,6 +155,7 @@ fn active_meeting(title: &str, you: f32, others: f32) -> ActiveMeeting {
         not_hearing: false,
         audio_failed: false,
         low_disk: false,
+        lid_closed: false,
     }
 }
 

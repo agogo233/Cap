@@ -828,7 +828,10 @@ fn recovery_leaves_a_meeting_opened_in_this_run_alone() {
     let opened = persist::OpenedHere::default();
     opened.mark(&live);
 
-    assert_eq!(persist::recover_unfinished(&library, &opened), vec![crashed]);
+    assert_eq!(
+        persist::recover_unfinished(&library, &opened),
+        vec![crashed]
+    );
     let meeting = library.load(&live).unwrap().meeting.unwrap();
     assert!(meeting.ended_at.is_none());
     assert!(meeting.stop_reason.is_none());
@@ -839,7 +842,10 @@ fn recovery_leaves_a_meeting_opened_in_this_run_alone() {
 fn a_running_process_is_alive_and_a_finished_one_is_not() {
     assert!(persist::process_alive(std::process::id()));
     #[cfg(unix)]
-    let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
     #[cfg(windows)]
     let mut child = std::process::Command::new("ping")
         .args(["-n", "30", "127.0.0.1"])
@@ -1141,7 +1147,10 @@ fn a_meeting_note_that_heard_nothing_is_a_false_start() {
     assert!(super::false_start(&library, &meta, 0));
 
     let mut summarised = meta.clone();
-    summarised.meeting.get_or_insert_with(Default::default).has_enhanced = true;
+    summarised
+        .meeting
+        .get_or_insert_with(Default::default)
+        .has_enhanced = true;
     assert!(
         !super::false_start(&library, &summarised, 0),
         "it has a summary"
@@ -1235,7 +1244,9 @@ fn a_late_merge_renames_only_the_merged_voices_label_in_the_summary() {
         info(4, Track::System, 2_000, false),
         info(5, Track::System, 3_000, false),
     ]);
-    before.apply(LogLine::SpeakerNames { names: names.clone() });
+    before.apply(LogLine::SpeakerNames {
+        names: names.clone(),
+    });
     // after Stop: voice 4 was a fragment of voice 2; voice 5 is untouched
     let mut after = before.clone();
     after.assign_speakers(&[("s2".to_string(), 2)]);
@@ -1253,7 +1264,10 @@ fn a_late_merge_renames_only_the_merged_voices_label_in_the_summary() {
     after.set_names(names);
     let renames = super::late_summary_renames(&before, &after, &pass.merged, Some("Ada"));
     // Person 2 (voice 4) now goes by Person 1 (voice 2); Person 3 keeps its number; voice 9 was never here
-    assert_eq!(renames, vec![("Person 2".to_string(), "Person 1".to_string())]);
+    assert_eq!(
+        renames,
+        vec![("Person 2".to_string(), "Person 1".to_string())]
+    );
 
     // a merged voice that still holds a line (the user moved it back) keeps its label
     let mut kept = before.clone();
@@ -1266,15 +1280,28 @@ fn a_late_merge_renames_only_the_merged_voices_label_in_the_summary() {
     for block in &mut summary.blocks {
         block.origin = cap_notes::Origin::Generated;
     }
-    let renamed = super::rename_in_saved_summary(&summary.to_json(), &renames).expect("the summary names Person 2");
+    let renamed = super::rename_in_saved_summary(&summary.to_json(), &renames)
+        .expect("the summary names Person 2");
     let renamed = cap_notes::Document::from_json(&renamed).unwrap();
     let text = renamed.to_markdown();
     assert!(text.contains("Person 1 will send the deck."), "{text}");
     assert!(text.contains("Person 1 agreed with Person 3."), "{text}");
     assert!(text.contains("Person 20 asked about dates."), "{text}");
-    assert!(renamed.blocks.iter().all(|b| b.origin == cap_notes::Origin::Generated), "only text changes");
+    assert!(
+        renamed
+            .blocks
+            .iter()
+            .all(|b| b.origin == cap_notes::Origin::Generated),
+        "only text changes"
+    );
     // nothing to follow: the saved summary is left as it is
-    assert!(super::rename_in_saved_summary(&summary.to_json(), &[("Person 7".into(), "Person 1".into())]).is_none());
+    assert!(
+        super::rename_in_saved_summary(
+            &summary.to_json(),
+            &[("Person 7".into(), "Person 1".into())]
+        )
+        .is_none()
+    );
 }
 
 pub(crate) fn active_meeting() -> super::ActiveMeeting {
@@ -1297,6 +1324,7 @@ pub(crate) fn active_meeting() -> super::ActiveMeeting {
         not_hearing: false,
         audio_failed: false,
         low_disk: false,
+        lid_closed: false,
     }
 }
 
@@ -1325,7 +1353,10 @@ fn saved_audio_reads_back_on_the_meeting_timeline() {
     let all = reader.read(0, 32_000).unwrap();
     assert!(all.len() >= 31_900, "{}", all.len());
     let at = onset(&all).unwrap() as i64;
-    assert!((at - 16_000).abs() <= 80, "the tone starts at sample {at}, not 16000 (±5 ms)");
+    assert!(
+        (at - 16_000).abs() <= 80,
+        "the tone starts at sample {at}, not 16000 (±5 ms)"
+    );
     // A later read, then an earlier one (the file opens again), agree.
     let later = reader.read(20_000, 1_000).unwrap();
     assert_eq!(later.len(), 1_000);
@@ -1347,7 +1378,11 @@ fn a_crashed_file_reads_back_up_to_its_last_page() {
     std::mem::forget(writer);
     let mut reader = super::audio_file::TrackReader::open(&path).unwrap();
     let samples = reader.read(0, 16_000 * 6).unwrap();
-    assert!(samples.len() >= 16_000 * 3, "only {} samples survived", samples.len());
+    assert!(
+        samples.len() >= 16_000 * 3,
+        "only {} samples survived",
+        samples.len()
+    );
 }
 
 #[test]
@@ -1377,7 +1412,10 @@ fn recovery_puts_the_untranscribed_end_in_the_ledger() {
     line.end_ms = 1_000;
     append_jsonl(&path, &[LogLine::Upsert { utterance: line }]).unwrap();
 
-    assert_eq!(persist::recover_unfinished(&library, &persist::OpenedHere::default()), vec![meta.id.clone()]);
+    assert_eq!(
+        persist::recover_unfinished(&library, &persist::OpenedHere::default()),
+        vec![meta.id.clone()]
+    );
     let (transcript, _) = Transcript::load_jsonl(&path).unwrap();
     let gaps = transcript.gaps();
     assert_eq!(gaps.len(), 1, "{gaps:?}");
@@ -1385,7 +1423,10 @@ fn recovery_puts_the_untranscribed_end_in_the_ledger() {
     assert_eq!(gaps[0].start_sample, timeline::ms_to_samples(1_300));
     let end_ms = timeline::samples_to_ms(gaps[0].end_sample);
     assert!((3_900..=4_100).contains(&end_ms), "{end_ms}");
-    assert!(gaps[0].segments.is_empty(), "the speech is found again in the span");
+    assert!(
+        gaps[0].segments.is_empty(),
+        "the speech is found again in the span"
+    );
     assert_eq!(persist::pending_repairs(&library), vec![meta.id.clone()]);
     let parts = persist::audio_parts(&library, &library.load(&meta.id).unwrap());
     assert_eq!(parts.len(), 1);
@@ -1431,7 +1472,10 @@ fn gaps_without_saved_audio_are_recorded_but_never_retried() {
     }];
     let gaps = [gap(Source::Mic), gap(Source::System)];
     assert_eq!(persist::repairable(&gaps, &parts), vec![gap(Source::Mic)]);
-    assert!(persist::repairable(&gaps, &[]).is_empty(), "audio not kept: nothing to fill");
+    assert!(
+        persist::repairable(&gaps, &[]).is_empty(),
+        "audio not kept: nothing to fill"
+    );
 }
 
 #[test]
@@ -1439,7 +1483,10 @@ fn the_line_says_words_may_be_missing_only_when_nothing_can_bring_them_back() {
     use super::health::{Concern, concerns};
     let mut active = active_meeting();
     active.engine.gaps = 2;
-    assert!(!concerns(&active).contains(&Concern::WordsMissing), "kept audio: repaired after Stop");
+    assert!(
+        !concerns(&active).contains(&Concern::WordsMissing),
+        "kept audio: repaired after Stop"
+    );
     active.engine.unrepairable = 2;
     assert!(concerns(&active).contains(&Concern::WordsMissing));
 }
@@ -1459,7 +1506,9 @@ fn scratch_audio_is_repairable_but_never_part_of_the_note() {
     // Windows refuses to delete a file a writer still holds open.
     drop(writer);
     let mut details = MeetingDetails::default();
-    details.extra.insert(persist::SCRATCH_KEY.into(), serde_json::json!(true));
+    details
+        .extra
+        .insert(persist::SCRATCH_KEY.into(), serde_json::json!(true));
     details.extra.insert(
         persist::SCRATCH_PARTS_KEY.into(),
         serde_json::json!([{ "file": "others.ogg", "source": "system", "offsetMs": 0 }]),
@@ -1482,15 +1531,25 @@ fn scratch_audio_is_repairable_but_never_part_of_the_note() {
 /// A note whose earlier recording kept `you.ogg`, then a recording that
 /// wrote `you-2.ogg` kept (`kept`) or as a scratch copy, and `others-2.ogg`
 /// the other way.
-fn note_recorded_both_ways(kept: bool) -> (tempfile::TempDir, Library, DocMeta, std::path::PathBuf) {
+fn note_recorded_both_ways(
+    kept: bool,
+) -> (tempfile::TempDir, Library, DocMeta, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let library = Library::open(dir.path().join("documents")).unwrap();
     let scratch_root = dir.path().join("scratch");
     let mut meta = library.create(DocKind::Meeting, Utc::now(), 12).unwrap();
     let audio = library.audio_dir(&meta.id).unwrap();
     let scratch = persist::scratch_dir_in(&scratch_root, &meta.id);
-    let (this_dir, other_dir) = if kept { (&audio, &scratch) } else { (&scratch, &audio) };
-    for path in [audio.join("you.ogg"), this_dir.join("you-2.ogg"), other_dir.join("others-2.ogg")] {
+    let (this_dir, other_dir) = if kept {
+        (&audio, &scratch)
+    } else {
+        (&scratch, &audio)
+    };
+    for path in [
+        audio.join("you.ogg"),
+        this_dir.join("you-2.ogg"),
+        other_dir.join("others-2.ogg"),
+    ] {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut writer = OpusOggWriter::create(&path).unwrap();
         for chunk in tone(1.0).chunks(320) {
@@ -1501,21 +1560,47 @@ fn note_recorded_both_ways(kept: bool) -> (tempfile::TempDir, Library, DocMeta, 
     }
     let part = |file: &str, source: &str| serde_json::json!({ "file": file, "source": source, "offsetMs": 60_000 });
     let (this_key, other_key, this_file, other_file) = if kept {
-        (persist::AUDIO_PARTS_KEY, persist::SCRATCH_PARTS_KEY, "audio/you-2.ogg", "others-2.ogg")
+        (
+            persist::AUDIO_PARTS_KEY,
+            persist::SCRATCH_PARTS_KEY,
+            "audio/you-2.ogg",
+            "others-2.ogg",
+        )
     } else {
-        (persist::SCRATCH_PARTS_KEY, persist::AUDIO_PARTS_KEY, "you-2.ogg", "audio/others-2.ogg")
+        (
+            persist::SCRATCH_PARTS_KEY,
+            persist::AUDIO_PARTS_KEY,
+            "you-2.ogg",
+            "audio/others-2.ogg",
+        )
     };
     let mut details = MeetingDetails::default();
-    details.extra.insert(persist::AUDIO_PARTS_KEY.into(), serde_json::json!([
-        { "file": "audio/you.ogg", "source": "mic", "offsetMs": 0 }
-    ]));
-    for (key, file, source) in [(this_key, this_file, "mic"), (other_key, other_file, "system")] {
-        let mut parts = details.extra.get(key).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    details.extra.insert(
+        persist::AUDIO_PARTS_KEY.into(),
+        serde_json::json!([
+            { "file": "audio/you.ogg", "source": "mic", "offsetMs": 0 }
+        ]),
+    );
+    for (key, file, source) in [
+        (this_key, this_file, "mic"),
+        (other_key, other_file, "system"),
+    ] {
+        let mut parts = details
+            .extra
+            .get(key)
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
         parts.push(part(file, source));
-        details.extra.insert(key.into(), serde_json::Value::Array(parts));
+        details
+            .extra
+            .insert(key.into(), serde_json::Value::Array(parts));
     }
-    details.extra.insert(persist::SCRATCH_KEY.into(), serde_json::json!(true));
-    details.extra.insert(persist::KEPT_FROM_KEY.into(), serde_json::json!(1));
+    details
+        .extra
+        .insert(persist::SCRATCH_KEY.into(), serde_json::json!(true));
+    details
+        .extra
+        .insert(persist::KEPT_FROM_KEY.into(), serde_json::json!(1));
     meta.meeting = Some(details);
     library.save(&meta).unwrap();
     (dir, library, meta, scratch_root)
@@ -1523,7 +1608,11 @@ fn note_recorded_both_ways(kept: bool) -> (tempfile::TempDir, Library, DocMeta, 
 
 fn ogg_names(dir: &std::path::Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
-        .map(|e| e.filter_map(Result::ok).filter_map(|e| e.file_name().into_string().ok()).collect())
+        .map(|e| {
+            e.filter_map(Result::ok)
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect()
+        })
         .unwrap_or_default();
     names.sort();
     names
@@ -1536,7 +1625,11 @@ fn keep_audio_as_it_is_when_the_note_finishes_decides_what_stays() {
         // kept audio stays, and no scratch copy.
         let (_dir, library, mut meta, root) = note_recorded_both_ways(kept);
         assert!(persist::settle_audio_in(&library, &root, &mut meta, false));
-        assert_eq!(ogg_names(&library.audio_dir(&meta.id).unwrap()), vec!["you.ogg"], "kept={kept}");
+        assert_eq!(
+            ogg_names(&library.audio_dir(&meta.id).unwrap()),
+            vec!["you.ogg"],
+            "kept={kept}"
+        );
         assert!(!persist::scratch_dir_in(&root, &meta.id).exists());
         let parts = persist::audio_parts_with(&library, &meta, &root);
         assert_eq!(parts.len(), 1);
@@ -1555,13 +1648,29 @@ fn keep_audio_as_it_is_when_the_note_finishes_decides_what_stays() {
         assert!(!persist::scratch_dir_in(&root, &meta.id).exists());
         let parts = persist::audio_parts_with(&library, &meta, &root);
         assert_eq!(parts.len(), 3);
-        assert!(parts.iter().all(|p| p.path.parent() == Some(library.audio_dir(&meta.id).unwrap().as_path())));
-        assert!(parts.iter().skip(1).all(|p| p.offset_samples == timeline::ms_to_samples(60_000)));
+        assert!(
+            parts
+                .iter()
+                .all(|p| p.path.parent() == Some(library.audio_dir(&meta.id).unwrap().as_path()))
+        );
+        assert!(
+            parts
+                .iter()
+                .skip(1)
+                .all(|p| p.offset_samples == timeline::ms_to_samples(60_000))
+        );
         let audio = &meta.meeting.as_ref().unwrap().audio;
         assert_eq!(audio.len(), 3);
         assert!(audio.iter().all(|a| a.duration_ms > 900), "{audio:?}");
         assert!(!persist::flag(&meta, persist::SCRATCH_KEY));
-        assert!(!meta.meeting.as_ref().unwrap().extra.contains_key(persist::KEPT_FROM_KEY));
+        assert!(
+            !meta
+                .meeting
+                .as_ref()
+                .unwrap()
+                .extra
+                .contains_key(persist::KEPT_FROM_KEY)
+        );
 
         // Settled once: a later pass finds nothing to do.
         assert!(!persist::settle_audio_in(&library, &root, &mut meta, false));
@@ -1578,7 +1687,10 @@ fn audio_moved_by_a_pass_whose_save_failed_is_still_kept() {
     // The save did not land: the next pass starts from the old record.
     let mut again = unsaved;
     assert!(persist::settle_audio_in(&library, &root, &mut again, true));
-    assert_eq!(persist::audio_parts_with(&library, &again, &root), persist::audio_parts_with(&library, &first, &root));
+    assert_eq!(
+        persist::audio_parts_with(&library, &again, &root),
+        persist::audio_parts_with(&library, &first, &root)
+    );
     assert_eq!(again.meeting.as_ref().unwrap().audio.len(), 3);
     assert!(!persist::flag(&again, persist::SCRATCH_KEY));
 }
@@ -1592,11 +1704,33 @@ fn audio_that_could_not_be_deleted_is_tried_again() {
     std::fs::set_permissions(&audio, std::fs::Permissions::from_mode(0o555)).unwrap();
     assert!(persist::settle_audio_in(&library, &root, &mut meta, false));
     std::fs::set_permissions(&audio, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(ogg_names(&audio), vec!["you-2.ogg", "you.ogg"], "nothing could go");
-    assert_eq!(meta.meeting.as_ref().unwrap().extra.get(persist::KEPT_FROM_KEY), Some(&serde_json::json!(1)));
+    assert_eq!(
+        ogg_names(&audio),
+        vec!["you-2.ogg", "you.ogg"],
+        "nothing could go"
+    );
+    assert_eq!(
+        meta.meeting
+            .as_ref()
+            .unwrap()
+            .extra
+            .get(persist::KEPT_FROM_KEY),
+        Some(&serde_json::json!(1))
+    );
     assert!(persist::settle_audio_in(&library, &root, &mut meta, false));
-    assert_eq!(ogg_names(&audio), vec!["you.ogg"], "the earlier recording's audio stays");
-    assert!(!meta.meeting.as_ref().unwrap().extra.contains_key(persist::KEPT_FROM_KEY));
+    assert_eq!(
+        ogg_names(&audio),
+        vec!["you.ogg"],
+        "the earlier recording's audio stays"
+    );
+    assert!(
+        !meta
+            .meeting
+            .as_ref()
+            .unwrap()
+            .extra
+            .contains_key(persist::KEPT_FROM_KEY)
+    );
 }
 
 #[test]
@@ -1606,25 +1740,51 @@ fn a_launch_settles_notes_an_earlier_run_finished_but_not_the_rest() {
     finished.meeting.as_mut().unwrap().ended_at = Some(Utc::now());
     library.save(&finished).unwrap();
     let mut repairing = library.create(DocKind::Meeting, Utc::now(), 14).unwrap();
-    let mut details = MeetingDetails { ended_at: Some(Utc::now()), ..Default::default() };
-    details.extra.insert(persist::SCRATCH_KEY.into(), serde_json::json!(true));
-    details.extra.insert(persist::REPAIR_KEY.into(), serde_json::json!(true));
+    let mut details = MeetingDetails {
+        ended_at: Some(Utc::now()),
+        ..Default::default()
+    };
+    details
+        .extra
+        .insert(persist::SCRATCH_KEY.into(), serde_json::json!(true));
+    details
+        .extra
+        .insert(persist::REPAIR_KEY.into(), serde_json::json!(true));
     repairing.meeting = Some(details);
     library.save(&repairing).unwrap();
     let mut recording = library.create(DocKind::Meeting, Utc::now(), 15).unwrap();
     let mut details = MeetingDetails::default();
-    details.extra.insert(persist::KEPT_FROM_KEY.into(), serde_json::json!(0));
+    details
+        .extra
+        .insert(persist::KEPT_FROM_KEY.into(), serde_json::json!(0));
     recording.meeting = Some(details);
     library.save(&recording).unwrap();
 
     let opened = persist::OpenedHere::default();
-    assert_eq!(persist::settle_finished(&library, &root, true, &opened), vec![finished.id.clone()]);
+    assert_eq!(
+        persist::settle_finished(&library, &root, true, &opened),
+        vec![finished.id.clone()]
+    );
     let settled = library.load(&finished.id).unwrap();
     assert_eq!(ogg_names(&library.audio_dir(&settled.id).unwrap()).len(), 3);
     assert!(!persist::flag(&settled, persist::SCRATCH_KEY));
-    assert!(persist::flag(&library.load(&repairing.id).unwrap(), persist::SCRATCH_KEY), "its repair still reads it");
-    assert!(library.load(&recording.id).unwrap().meeting.unwrap().extra.contains_key(persist::KEPT_FROM_KEY));
-    assert!(persist::settle_finished(&library, &root, true, &opened).is_empty(), "once");
+    assert!(
+        persist::flag(&library.load(&repairing.id).unwrap(), persist::SCRATCH_KEY),
+        "its repair still reads it"
+    );
+    assert!(
+        library
+            .load(&recording.id)
+            .unwrap()
+            .meeting
+            .unwrap()
+            .extra
+            .contains_key(persist::KEPT_FROM_KEY)
+    );
+    assert!(
+        persist::settle_finished(&library, &root, true, &opened).is_empty(),
+        "once"
+    );
 }
 
 #[test]
@@ -1637,9 +1797,12 @@ fn a_note_from_before_keeps_its_audio_whatever_keep_audio_says() {
     std::fs::create_dir_all(&audio).unwrap();
     std::fs::write(audio.join("you.ogg"), b"x").unwrap();
     let mut details = MeetingDetails::default();
-    details.extra.insert(persist::AUDIO_PARTS_KEY.into(), serde_json::json!([
-        { "file": "audio/you.ogg", "source": "mic", "offsetMs": 0 }
-    ]));
+    details.extra.insert(
+        persist::AUDIO_PARTS_KEY.into(),
+        serde_json::json!([
+            { "file": "audio/you.ogg", "source": "mic", "offsetMs": 0 }
+        ]),
+    );
     meta.meeting = Some(details);
     let before = serde_json::to_value(&meta).unwrap();
     assert!(!persist::settle_audio_in(&library, &root, &mut meta, false));
@@ -1657,7 +1820,10 @@ fn stale_scratch_goes_but_a_pending_repair_or_a_live_recording_keeps_its_copy() 
     }
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
     for id in ["old-done", "old-pending"] {
-        let f = std::fs::File::options().write(true).open(root.join(id).join("you.ogg")).unwrap();
+        let f = std::fs::File::options()
+            .write(true)
+            .open(root.join(id).join("you.ogg"))
+            .unwrap();
         f.set_modified(old).unwrap();
     }
     let removed = persist::drop_stale_scratch_in(&root, |id| id == "old-pending");
@@ -1677,7 +1843,10 @@ fn a_launch_keeps_scratch_audio_a_finished_note_could_not_take_in() {
     std::fs::create_dir_all(root.join("forgotten")).unwrap();
     std::fs::write(root.join("forgotten").join("you.ogg"), b"x").unwrap();
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
-    for file in [scratch.join("others-2.ogg"), root.join("forgotten").join("you.ogg")] {
+    for file in [
+        scratch.join("others-2.ogg"),
+        root.join("forgotten").join("you.ogg"),
+    ] {
         let f = std::fs::File::options().write(true).open(file).unwrap();
         f.set_modified(old).unwrap();
     }
@@ -1686,15 +1855,27 @@ fn a_launch_keeps_scratch_audio_a_finished_note_could_not_take_in() {
     persist::settle_and_sweep_at_launch(&library, &root, true, &opened);
 
     let after = library.load(&meta.id).unwrap();
-    assert!(persist::flag(&after, persist::SCRATCH_KEY), "the note still lists its scratch audio");
-    assert!(scratch.join("others-2.ogg").exists(), "audio the person chose to keep is not deleted");
-    assert!(!root.join("forgotten").exists(), "scratch nothing lists still goes");
+    assert!(
+        persist::flag(&after, persist::SCRATCH_KEY),
+        "the note still lists its scratch audio"
+    );
+    assert!(
+        scratch.join("others-2.ogg").exists(),
+        "audio the person chose to keep is not deleted"
+    );
+    assert!(
+        !root.join("forgotten").exists(),
+        "scratch nothing lists still goes"
+    );
 
     std::fs::remove_file(audio.join("others-2.ogg")).unwrap();
     persist::settle_and_sweep_at_launch(&library, &root, true, &opened);
     let after = library.load(&meta.id).unwrap();
     assert!(!persist::flag(&after, persist::SCRATCH_KEY));
-    assert_eq!(ogg_names(&audio), vec!["others-2.ogg", "you-2.ogg", "you.ogg"]);
+    assert_eq!(
+        ogg_names(&audio),
+        vec!["others-2.ogg", "you-2.ogg", "you.ogg"]
+    );
     assert!(!scratch.exists());
 }
 
@@ -1711,7 +1892,11 @@ fn saved_audio_keeps_every_sample_up_to_a_partial_last_frame() {
         writer.finish().unwrap();
         drop(writer);
         let mut reader = super::audio_file::TrackReader::open(&path).unwrap();
-        assert_eq!(reader.read(0, n as u64 + 5_000).unwrap().len(), n, "{n} samples written");
+        assert_eq!(
+            reader.read(0, n as u64 + 5_000).unwrap().len(),
+            n,
+            "{n} samples written"
+        );
     }
 }
 
@@ -1725,13 +1910,26 @@ fn a_repair_that_never_fills_stops_after_a_few_launches() {
         assert_eq!(persist::after_repair(&mut meta, true), (true, false));
         assert!(persist::flag(&meta, persist::REPAIR_KEY));
     }
-    assert_eq!(persist::after_repair(&mut meta, true), (false, true), "given up");
-    assert!(!persist::flag(&meta, persist::REPAIR_KEY), "no longer tried at launch");
+    assert_eq!(
+        persist::after_repair(&mut meta, true),
+        (false, true),
+        "given up"
+    );
+    assert!(
+        !persist::flag(&meta, persist::REPAIR_KEY),
+        "no longer tried at launch"
+    );
     // A repair that fills clears the count, so a later gap gets its own tries.
     assert_eq!(persist::after_repair(&mut meta, true), (true, false));
     assert_eq!(persist::after_repair(&mut meta, false), (false, false));
     assert!(!persist::flag(&meta, persist::REPAIR_KEY));
-    let tries = meta.meeting.as_ref().unwrap().extra.get(persist::REPAIR_TRIES_KEY).cloned();
+    let tries = meta
+        .meeting
+        .as_ref()
+        .unwrap()
+        .extra
+        .get(persist::REPAIR_TRIES_KEY)
+        .cloned();
     assert_eq!(tries, None);
 }
 
@@ -1842,8 +2040,13 @@ fn keep_audio_for_deletes_only_finished_meetings_nothing_still_needs() {
     let opened = persist::OpenedHere::default();
     opened.mark(&resumed.0);
 
-    let swept =
-        persist::sweep_old_audio(&library, day(10), 7, std::slice::from_ref(&in_use.0), &opened);
+    let swept = persist::sweep_old_audio(
+        &library,
+        day(10),
+        7,
+        std::slice::from_ref(&in_use.0),
+        &opened,
+    );
     assert_eq!(swept, vec![old.0]);
     assert!(!old.1.exists());
     for (what, kept) in [
@@ -1863,7 +2066,10 @@ fn library_cleanup_waits_for_recovery_and_spares_what_is_in_use() {
     let mut settings = cap_meetings::settings::MeetingSettings::default();
     assert_eq!(
         super::Meetings::new(settings.clone()).cleanup_plan(Vec::new()),
-        CleanupPlan::Run { audio_days: None, busy: Vec::new() },
+        CleanupPlan::Run {
+            audio_days: None,
+            busy: Vec::new()
+        },
         "the trash is emptied even when audio is kept forever"
     );
 
@@ -1873,9 +2079,14 @@ fn library_cleanup_waits_for_recovery_and_spares_what_is_in_use() {
     meetings.resume_doc = Some("resuming".into());
     meetings.notes.insert(
         "writing notes".into(),
-        super::NotesState { waiting: true, ..super::NotesState::default() },
+        super::NotesState {
+            waiting: true,
+            ..super::NotesState::default()
+        },
     );
-    meetings.notes.insert("notes done".into(), super::NotesState::default());
+    meetings
+        .notes
+        .insert("notes done".into(), super::NotesState::default());
     assert_eq!(
         meetings.cleanup_plan(vec!["open".into()]),
         CleanupPlan::Run {
@@ -1933,9 +2144,15 @@ fn each_resume_of_a_meeting_without_kept_audio_gets_its_own_files() {
         let suffix = persist::resume_suffix(&meeting);
         assert!(!seen.contains(&suffix), "{suffix} reused after {seen:?}");
         seen.push(suffix);
-        let parts = meeting.extra.entry(key.to_string()).or_insert_with(|| serde_json::json!([]));
+        let parts = meeting
+            .extra
+            .entry(key.to_string())
+            .or_insert_with(|| serde_json::json!([]));
         for _ in 0..sources {
-            parts.as_array_mut().unwrap().push(serde_json::json!({ "file": "x.ogg" }));
+            parts
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({ "file": "x.ogg" }));
         }
     }
     assert_eq!(persist::resume_suffix(&MeetingDetails::default()), "-2");
@@ -2919,7 +3136,12 @@ fn a_finished_meetings_voice_count_follows_its_transcript() {
     library.save(&live).unwrap();
     assert!(!persist::follow_left_out(&library, &live.id, &transcript));
     assert_eq!(
-        library.load(&live.id).unwrap().meeting.unwrap().speaker_count(),
+        library
+            .load(&live.id)
+            .unwrap()
+            .meeting
+            .unwrap()
+            .speaker_count(),
         None
     );
 }

@@ -59,7 +59,9 @@ pub fn issues(active: &ActiveMeeting) -> Vec<Issue> {
 pub enum Banner {
     Ending(u64),
     Inactive(u64),
-    ResumeOffer { slept: bool },
+    ResumeOffer {
+        slept: bool,
+    },
     /// The call went on through a sleep and so did the meeting.
     ResumedAfterSleep,
     Issue(Issue),
@@ -1035,6 +1037,7 @@ impl RecordingBar {
             not_hearing: false,
             audio_failed: false,
             low_disk: false,
+            lid_closed: false,
         };
         match kind {
             "countdown" => {

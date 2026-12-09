@@ -135,6 +135,7 @@ actions!(
         /// Settings… -- ⌘, on macOS, Ctrl+, on Windows and Linux.
         OpenSettings,
         OpenFile,
+        NewBlankProject,
         ImportMedia,
         Changelog,
         HelpDocs,
@@ -197,6 +198,9 @@ pub fn init(cx: &mut App) {
             }
         })
         .detach();
+    });
+    cx.on_action(|_: &NewBlankProject, cx: &mut App| {
+        crate::audio_project::open_blank_in_editor(cx);
     });
     cx.on_action(|_: &ImportMedia, cx: &mut App| {
         crate::import::pick_and_import_media(cx);
@@ -373,6 +377,7 @@ pub fn build_menus(update_status: &updates::UpdateStatus, settings_enabled: bool
             name: tr::menu::file::title().into(),
             disabled: false,
             items: vec![
+                MenuItem::action(tr::menu::file::new_blank_project(), NewBlankProject),
                 MenuItem::action(tr::menu::file::open_file(), OpenFile),
                 MenuItem::action(tr::menu::file::import_media(), ImportMedia),
                 MenuItem::separator(),
@@ -606,7 +611,11 @@ fn request_x11_close(window: &gpui::Window) -> bool {
     };
     let send = || -> anyhow::Result<bool> {
         let (connection, _) = x11rb::connect(None)?;
-        if connection.get_window_attributes(id)?.reply()?.override_redirect {
+        if connection
+            .get_window_attributes(id)?
+            .reply()?
+            .override_redirect
+        {
             return Ok(false);
         }
         let atom = |name: &[u8]| -> anyhow::Result<u32> {
@@ -1485,6 +1494,7 @@ mod tests {
             .map(describe)
             .collect();
         let expected_file_items = vec![
+            "New Blank Project".into(),
             "Open File…".into(),
             "Import Media…".into(),
             "-".into(),

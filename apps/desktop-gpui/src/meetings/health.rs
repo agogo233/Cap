@@ -16,6 +16,9 @@ use super::{
 pub enum Concern {
     MicPermission,
     NoMicrophone,
+    /// The lid is closed and only the built-in microphone, which can't hear
+    /// then, is there to record.
+    LidClosed,
     /// The microphone stopped delivering audio, or failed.
     MicNotWorking,
     SystemPermission,
@@ -59,21 +62,22 @@ impl Concern {
         match self {
             Concern::MicPermission => 0,
             Concern::NoMicrophone => 1,
-            Concern::MicNotWorking => 2,
-            Concern::SystemPermission => 3,
-            Concern::NotHearingApp(_) => 4,
-            Concern::SystemFailed(_) => 5,
-            Concern::SystemOpening => 6,
-            Concern::DiskFull => 7,
-            Concern::SignIn => 8,
-            Concern::CloudCatchingUp => 9,
-            Concern::CloudLocal => 10,
-            Concern::CloudLimitWaiting => 11,
-            Concern::CloudLimitLocal => 12,
-            Concern::WordsMissing => 13,
-            Concern::MicSilent => 14,
-            Concern::NoModel => 15,
-            Concern::TapUnsupported => 16,
+            Concern::LidClosed => 2,
+            Concern::MicNotWorking => 3,
+            Concern::SystemPermission => 4,
+            Concern::NotHearingApp(_) => 5,
+            Concern::SystemFailed(_) => 6,
+            Concern::SystemOpening => 7,
+            Concern::DiskFull => 8,
+            Concern::SignIn => 9,
+            Concern::CloudCatchingUp => 10,
+            Concern::CloudLocal => 11,
+            Concern::CloudLimitWaiting => 12,
+            Concern::CloudLimitLocal => 13,
+            Concern::WordsMissing => 14,
+            Concern::MicSilent => 15,
+            Concern::NoModel => 16,
+            Concern::TapUnsupported => 17,
         }
     }
 
@@ -188,6 +192,9 @@ pub fn concerns_with(active: &ActiveMeeting, audio_missed: bool) -> Vec<Concern>
     }
     if active.engine.unrepairable > 0 || audio_missed {
         out.push(Concern::WordsMissing);
+    }
+    if active.lid_closed {
+        out.push(Concern::LidClosed);
     }
     if active.mic.health == SourceHealth::Silent {
         out.push(Concern::MicSilent);
@@ -320,9 +327,9 @@ impl Watchdog {
         }
         if !view.call {
             let restart = self.restarts < RESTARTS_MAX
-                && self
-                    .last
-                    .is_none_or(|at| now.saturating_duration_since(at) >= restart_gap(self.restarts));
+                && self.last.is_none_or(|at| {
+                    now.saturating_duration_since(at) >= restart_gap(self.restarts)
+                });
             if restart {
                 self.restarts += 1;
                 self.last = Some(now);
@@ -505,14 +512,24 @@ mod tests {
         let mut h = Hysteresis::default();
         let first = |v: Vec<Concern>| v.into_iter().next();
         assert_eq!(first(h.update(t0, &[Concern::MicNotWorking])), None);
-        assert_eq!(first(h.update(t0 + secs(2), &[])), None, "cleared before it was shown");
-        assert_eq!(first(h.update(t0 + secs(3), &[Concern::MicNotWorking])), None);
+        assert_eq!(
+            first(h.update(t0 + secs(2), &[])),
+            None,
+            "cleared before it was shown"
+        );
+        assert_eq!(
+            first(h.update(t0 + secs(3), &[Concern::MicNotWorking])),
+            None
+        );
         assert_eq!(
             first(h.update(t0 + secs(8), &[Concern::MicNotWorking])),
             Some(Concern::MicNotWorking)
         );
         // Lingers a moment after it clears, then goes.
-        assert_eq!(first(h.update(t0 + secs(9), &[])), Some(Concern::MicNotWorking));
+        assert_eq!(
+            first(h.update(t0 + secs(9), &[])),
+            Some(Concern::MicNotWorking)
+        );
         assert_eq!(first(h.update(t0 + secs(13), &[])), None);
     }
 
@@ -544,15 +561,24 @@ mod tests {
         assert_eq!(w.check(t0, calling(3, 3)), Verdict::default());
         assert_eq!(
             w.check(t0, calling(6, 6)),
-            Verdict { not_hearing: false, restart: true }
+            Verdict {
+                not_hearing: false,
+                restart: true
+            }
         );
         assert_eq!(
             w.check(t0 + secs(5), calling(11, 11)),
-            Verdict { not_hearing: true, restart: false },
+            Verdict {
+                not_hearing: true,
+                restart: false
+            },
             "the next restart waits 10 s"
         );
         assert!(w.check(t0 + secs(10), calling(16, 16)).restart);
-        assert!(!w.check(t0 + secs(25), calling(31, 31)).restart, "then 20 s");
+        assert!(
+            !w.check(t0 + secs(25), calling(31, 31)).restart,
+            "then 20 s"
+        );
         assert!(w.check(t0 + secs(30), calling(36, 36)).restart);
     }
 
@@ -560,10 +586,20 @@ mod tests {
     fn no_call_means_no_warning_and_restarts_are_capped() {
         let t0 = Instant::now();
         let mut w = Watchdog::default();
-        let quiet = TapView { call: false, ..calling(600, 600) };
-        assert_eq!(w.check(t0, quiet), Verdict::default(), "silence without a call is normal");
+        let quiet = TapView {
+            call: false,
+            ..calling(600, 600)
+        };
+        assert_eq!(
+            w.check(t0, quiet),
+            Verdict::default(),
+            "silence without a call is normal"
+        );
         for n in 0..RESTARTS_MAX {
-            assert!(w.check(t0 + secs(121 * u64::from(n)), calling(600, 600)).restart);
+            assert!(
+                w.check(t0 + secs(121 * u64::from(n)), calling(600, 600))
+                    .restart
+            );
         }
         assert!(!w.check(t0 + secs(121 * 11), calling(600, 600)).restart);
     }
@@ -572,8 +608,18 @@ mod tests {
     fn a_capture_that_gave_up_restarts_even_without_a_call() {
         let t0 = Instant::now();
         let mut w = Watchdog::default();
-        let dead = TapView { call: false, gave_up: true, ..calling(30, 30) };
-        assert_eq!(w.check(t0, dead), Verdict { not_hearing: false, restart: true });
+        let dead = TapView {
+            call: false,
+            gave_up: true,
+            ..calling(30, 30)
+        };
+        assert_eq!(
+            w.check(t0, dead),
+            Verdict {
+                not_hearing: false,
+                restart: true
+            }
+        );
         assert!(!w.check(t0 + secs(5), dead).restart, "not again at once");
     }
 
@@ -581,13 +627,37 @@ mod tests {
     fn a_capture_that_hears_nothing_while_another_app_plays_restarts_without_a_call() {
         let t0 = Instant::now();
         let mut w = Watchdog::default();
-        let tap = |real| TapView { call: false, playing_elsewhere: true, ..calling(real, real) };
-        assert_eq!(w.check(t0, tap(3)), Verdict::default(), "a moment's gap is fine");
-        assert_eq!(w.check(t0, tap(6)), Verdict { not_hearing: false, restart: true });
-        assert!(!w.check(t0 + secs(5), tap(11)).restart, "the next restart waits 10 s");
+        let tap = |real| TapView {
+            call: false,
+            playing_elsewhere: true,
+            ..calling(real, real)
+        };
+        assert_eq!(
+            w.check(t0, tap(3)),
+            Verdict::default(),
+            "a moment's gap is fine"
+        );
+        assert_eq!(
+            w.check(t0, tap(6)),
+            Verdict {
+                not_hearing: false,
+                restart: true
+            }
+        );
+        assert!(
+            !w.check(t0 + secs(5), tap(11)).restart,
+            "the next restart waits 10 s"
+        );
         assert!(w.check(t0 + secs(10), tap(16)).restart);
-        let quiet = TapView { call: false, ..calling(600, 600) };
-        assert_eq!(w.check(t0 + secs(600), quiet), Verdict::default(), "nothing playing is a quiet room");
+        let quiet = TapView {
+            call: false,
+            ..calling(600, 600)
+        };
+        assert_eq!(
+            w.check(t0 + secs(600), quiet),
+            Verdict::default(),
+            "nothing playing is a quiet room"
+        );
     }
 
     #[test]
@@ -596,12 +666,24 @@ mod tests {
         let mut w = Watchdog::default();
         assert_eq!(
             w.check(t0, calling(0, 61)),
-            Verdict { not_hearing: false, restart: true },
+            Verdict {
+                not_hearing: false,
+                restart: true
+            },
             "a silent call is not reported, only retried"
         );
         let mut w = Watchdog::default();
-        let speaking = TapView { remote_speaking: true, ..calling(0, 31) };
-        assert_eq!(w.check(t0, speaking), Verdict { not_hearing: true, restart: true });
+        let speaking = TapView {
+            remote_speaking: true,
+            ..calling(0, 31)
+        };
+        assert_eq!(
+            w.check(t0, speaking),
+            Verdict {
+                not_hearing: true,
+                restart: true
+            }
+        );
     }
 
     #[test]
@@ -612,10 +694,16 @@ mod tests {
         for s in 0..1800 {
             quiet += u32::from(w.check(t0 + secs(s), calling(0, s)).restart);
         }
-        assert_eq!(quiet, RESTARTS_MAX, "half an hour of silence is retried ten times, no more");
+        assert_eq!(
+            quiet, RESTARTS_MAX,
+            "half an hour of silence is retried ten times, no more"
+        );
         assert_eq!(
             w.check(t0 + secs(1800), calling(6, 1800)),
-            Verdict { not_hearing: false, restart: true },
+            Verdict {
+                not_hearing: false,
+                restart: true
+            },
             "a capture that dies after it still starts again"
         );
     }
@@ -634,6 +722,17 @@ mod tests {
                 Concern::CloudCatchingUp,
                 Concern::MicSilent
             ]
+        );
+    }
+
+    #[test]
+    fn a_closed_lid_with_only_the_built_in_microphone_is_said_before_its_silence() {
+        let mut active = crate::meetings::tests::active_meeting();
+        active.mic.health = SourceHealth::Silent;
+        active.lid_closed = true;
+        assert_eq!(
+            concerns(&active),
+            vec![Concern::LidClosed, Concern::MicSilent]
         );
     }
 
