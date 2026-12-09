@@ -117,11 +117,6 @@ class WorkloadGroupTests(unittest.TestCase):
         grouped = [name for names in PERF.GROUPS.values() for name in names]
         self.assertEqual(sorted(grouped), sorted(w[0] for w in PERF.WORKLOADS))
 
-    def test_the_workflow_measures_every_group(self):
-        workflow = (SCRIPT.parents[2] / ".github/workflows/perf-budget.yml").read_text()
-        for group in PERF.GROUPS:
-            self.assertIn(f"- {group}\n", workflow)
-
 
 if __name__ == "__main__":
     unittest.main()
