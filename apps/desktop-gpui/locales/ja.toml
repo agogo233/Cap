@@ -4277,9 +4277,7 @@ regenerate = "作り直す"
 with_template = "テンプレートを使う"
 instruction_placeholder = "もっと短く"
 retry = "再試行"
-sign_in = "サインイン"
 upgrade = "アップグレード"
-error_sign_in = "文字起こしからメモを作成するにはCapにサインインしてください。"
 error_upgrade = "Cap ProではCapのAIがメモを作成します。"
 error_rate_limited_soon = "リクエストが多すぎます。1分後にもう一度お試しください。"
 error_rate_limited_minutes = { other = "リクエストが多すぎます。{count}分後にもう一度お試しください。" }
@@ -4457,7 +4455,6 @@ add_folder = "フォルダに追加"
 
 [cap_ai.ask]
 locked_notes_first = "メモが書き上がると質問できるようになります。"
-locked_sign_in = "この会議についてCap AIに質問するにはサインインしてください。"
 locked_upgrade = "Cap ProならCap AIが会議についての質問に答えます。"
 ready = "Cap AIがオンになりました。質問を送信できます。"
 send_now = "今すぐ質問"

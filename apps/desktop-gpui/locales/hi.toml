@@ -4277,9 +4277,7 @@ regenerate = "फिर से लिखें"
 with_template = "टेम्पलेट इस्तेमाल करें"
 instruction_placeholder = "इसे छोटा करें"
 retry = "फिर से कोशिश करें"
-sign_in = "साइन इन करें"
 upgrade = "अपग्रेड करें"
-error_sign_in = "ट्रांसक्रिप्ट से नोट लिखने के लिए Cap में साइन इन करें।"
 error_upgrade = "Cap Pro, Cap के AI से आपके नोट लिखता है।"
 error_rate_limited_soon = "बहुत ज़्यादा अनुरोध। एक मिनट बाद फिर से कोशिश करें।"
 error_rate_limited_minutes = { one = "बहुत ज़्यादा अनुरोध। {count} मिनट बाद फिर से कोशिश करें।", other = "बहुत ज़्यादा अनुरोध। {count} मिनट बाद फिर से कोशिश करें।" }
@@ -4457,7 +4455,6 @@ add_folder = "किसी फ़ोल्डर में जोड़ें"
 
 [cap_ai.ask]
 locked_notes_first = "आपके नोट्स लिखे जाने के बाद आप सवाल पूछ सकेंगे।"
-locked_sign_in = "इस मीटिंग के बारे में Cap AI से पूछने के लिए साइन इन करें।"
 locked_upgrade = "Cap Pro के साथ Cap AI आपकी मीटिंग्स के बारे में सवालों के जवाब देता है।"
 ready = "Cap AI चालू है। आपका सवाल भेजने के लिए तैयार है।"
 send_now = "अभी पूछें"

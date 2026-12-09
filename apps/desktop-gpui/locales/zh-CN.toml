@@ -4277,9 +4277,7 @@ regenerate = "重新撰写"
 with_template = "使用模板"
 instruction_placeholder = "写得更简短"
 retry = "重试"
-sign_in = "登录"
 upgrade = "升级"
-error_sign_in = "登录 Cap 后即可根据转写撰写笔记。"
 error_upgrade = "Cap Pro 会用 Cap 的 AI 为你撰写笔记。"
 error_rate_limited_soon = "请求过多。请 1 分钟后再试。"
 error_rate_limited_minutes = { other = "请求过多。请 {count} 分钟后再试。" }
@@ -4457,7 +4455,6 @@ add_folder = "添加到文件夹"
 
 [cap_ai.ask]
 locked_notes_first = "笔记写好后即可提问。"
-locked_sign_in = "登录后即可向 Cap AI 询问这场会议。"
 locked_upgrade = "有了 Cap Pro，Cap AI 会回答关于你会议的问题。"
 ready = "Cap AI 已开启。你的问题可以发送了。"
 send_now = "立即提问"

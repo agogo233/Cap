@@ -149,7 +149,7 @@ struct WhenEdit {
 
 pub fn notes_error_text(error: &NotesError) -> String {
     match error {
-        NotesError::NotSignedIn => tr::documents::notes::error_sign_in().into(),
+        NotesError::NotSignedIn => tr::documents::notes::error_not_configured().into(),
         NotesError::UpgradeRequired => tr::documents::notes::error_upgrade().into(),
         NotesError::RateLimited { retry_after_secs } => {
             if *retry_after_secs < 90 {
@@ -171,19 +171,14 @@ pub fn notes_error_text(error: &NotesError) -> String {
 }
 
 pub fn notes_error_action(error: &NotesError, palette: &Palette) -> Option<AnyElement> {
-    let (label, upgrade) = match error {
-        NotesError::NotSignedIn => (tr::documents::notes::sign_in(), false),
-        NotesError::UpgradeRequired => (tr::documents::notes::upgrade(), true),
+    let label = match error {
+        NotesError::UpgradeRequired => tr::documents::notes::upgrade(),
         _ => return None,
     };
     let palette = *palette;
     Some(
         div()
-            .id(if upgrade {
-                "notes-upgrade"
-            } else {
-                "notes-sign-in"
-            })
+            .id("notes-upgrade")
             .role(gpui::Role::Button)
             .when(palette.keyboard, crate::ui::keyboard_nav::stop)
             .aria_label(label)
@@ -199,9 +194,7 @@ pub fn notes_error_action(error: &NotesError, palette: &Palette) -> Option<AnyEl
             .cursor_pointer()
             .child(label)
             .on_click(move |_, _, cx| {
-                if upgrade {
-                    cx.open_url(crate::auth::PRICING_URL);
-                }
+                cx.open_url(crate::auth::PRICING_URL);
             })
             .into_any_element(),
     )
@@ -3849,6 +3842,9 @@ impl Pane {
 
     fn render_access_card(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let kind = self.card_for(cx)?;
+        if kind == CardKind::SignIn {
+            return None;
+        }
         let pitch = self
             .doc
             .as_ref()
@@ -4158,6 +4154,9 @@ impl Pane {
             ));
         }
         if let Some(line) = self.live_line(cx) {
+            if line == ai_note::LiveLine::SignIn {
+                return None;
+            }
             let (text, action) = ai_note::live_line_text(line);
             let action = action.map(|label| {
                 let pane = cx.weak_entity();

@@ -4279,9 +4279,7 @@ regenerate = "Regenerate"
 with_template = "Use a template"
 instruction_placeholder = "Make it shorter"
 retry = "Try again"
-sign_in = "Sign in"
 upgrade = "Upgrade"
-error_sign_in = "Sign in to Cap to write notes from the transcript."
 error_upgrade = "Cap Pro writes notes for you with Cap's AI."
 error_rate_limited_soon = "Too many requests. Try again in a minute."
 error_rate_limited_minutes = { one = "Too many requests. Try again in {count} minute.", other = "Too many requests. Try again in {count} minutes." }
@@ -4459,7 +4457,6 @@ add_folder = "Add to a folder"
 
 [cap_ai.ask]
 locked_notes_first = { text = "Ask opens once your notes are written.", context = "Shown after a question on a free meeting during the call or before Cap AI has written its notes. When they are, the question can be sent with Ask now." }
-locked_sign_in = "Sign in to ask Cap AI about this meeting."
 locked_upgrade = "Cap AI answers questions about your meetings with Cap Pro."
 ready = "Cap AI is on. Your question is ready to send."
 send_now = "Ask now"

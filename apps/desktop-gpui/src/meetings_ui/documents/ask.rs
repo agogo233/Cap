@@ -702,11 +702,7 @@ impl AskPanel {
             );
         }
         match lock {
-            Lock::SignIn => (
-                lock,
-                tr::cap_ai::ask::locked_sign_in(),
-                Some(tr::cap_ai::card::sign_in()),
-            ),
+            Lock::SignIn => (lock, tr::documents::notes::error_not_configured(), None),
             Lock::NotesFirst => (lock, tr::cap_ai::ask::locked_notes_first(), None),
             Lock::Upgrade => (
                 lock,

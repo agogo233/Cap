@@ -4277,9 +4277,7 @@ regenerate = "Neu schreiben"
 with_template = "Vorlage verwenden"
 instruction_placeholder = "Kürzer fassen"
 retry = "Erneut versuchen"
-sign_in = "Anmelden"
 upgrade = "Upgrade"
-error_sign_in = "Melden Sie sich bei Cap an, um Notizen aus dem Transkript zu schreiben."
 error_upgrade = "Cap Pro schreibt Ihre Notizen mit der KI von Cap."
 error_rate_limited_soon = "Zu viele Anfragen. Versuchen Sie es in einer Minute erneut."
 error_rate_limited_minutes = { one = "Zu viele Anfragen. Versuchen Sie es in {count} Minute erneut.", other = "Zu viele Anfragen. Versuchen Sie es in {count} Minuten erneut." }
@@ -4457,7 +4455,6 @@ add_folder = "Zu einem Ordner hinzufügen"
 
 [cap_ai.ask]
 locked_notes_first = "Fragen sind möglich, sobald Ihre Notizen geschrieben sind."
-locked_sign_in = "Melden Sie sich an, um Cap AI zu diesem Meeting zu fragen."
 locked_upgrade = "Mit Cap Pro beantwortet Cap AI Fragen zu Ihren Meetings."
 ready = "Cap AI ist aktiv. Ihre Frage kann gesendet werden."
 send_now = "Jetzt fragen"

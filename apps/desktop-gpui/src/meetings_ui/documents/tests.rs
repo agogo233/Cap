@@ -1702,10 +1702,7 @@ fn a_held_question_follows_the_access_it_is_shown_under(cx: &mut TestAppContext)
         tr::cap_ai::ask::locked_upgrade(),
         Some(tr::cap_ai::card::get_pro()),
     );
-    let sign_in = (
-        tr::cap_ai::ask::locked_sign_in(),
-        Some(tr::cap_ai::card::sign_in()),
-    );
+    let unavailable = (tr::documents::notes::error_not_configured(), None);
     assert_eq!(ask.read_with(cx, |a, _| a.held_copy()), vec![notes_first]);
 
     ask.update(cx, |a, cx| {
@@ -1729,8 +1726,8 @@ fn a_held_question_follows_the_access_it_is_shown_under(cx: &mut TestAppContext)
     });
     assert_eq!(
         ask.read_with(cx, |a, _| a.held_copy()),
-        vec![sign_in],
-        "signed out: asked to sign in"
+        vec![unavailable],
+        "signed out: disabled sign-in explains unavailability"
     );
 
     ask.update(cx, |a, cx| {
@@ -1996,6 +1993,21 @@ fn an_answer_that_stops_partway_does_not_blame_the_connection() {
         text,
         super::pane::notes_error_text(&NotesError::Offline("cut".into()))
     );
+}
+
+#[test]
+fn disabled_sign_in_does_not_offer_an_action_or_blame_login() {
+    use crate::meetings::NotesError;
+
+    let palette =
+        super::style::Palette::new(&crate::theme::Theme::new(crate::theme::Appearance::Dark));
+    let not_signed_in = NotesError::NotSignedIn;
+    assert!(super::pane::notes_error_action(&not_signed_in, &palette).is_none());
+    assert_eq!(
+        super::pane::notes_error_text(&not_signed_in),
+        crate::i18n::tr::documents::notes::error_not_configured()
+    );
+    assert!(super::pane::notes_error_action(&NotesError::UpgradeRequired, &palette).is_some());
 }
 
 #[gpui::test]

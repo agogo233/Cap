@@ -4277,9 +4277,7 @@ regenerate = "Réécrire"
 with_template = "Utiliser un modèle"
 instruction_placeholder = "Plus court"
 retry = "Réessayer"
-sign_in = "Se connecter"
 upgrade = "Passer à Cap Pro"
-error_sign_in = "Connectez-vous à Cap pour rédiger les notes à partir de la transcription."
 error_upgrade = "Cap Pro rédige vos notes avec l'IA de Cap."
 error_rate_limited_soon = "Trop de demandes. Réessayez dans une minute."
 error_rate_limited_minutes = { one = "Trop de demandes. Réessayez dans {count} minute.", other = "Trop de demandes. Réessayez dans {count} minutes." }
@@ -4457,7 +4455,6 @@ add_folder = "Ajouter à un dossier"
 
 [cap_ai.ask]
 locked_notes_first = "Vous pourrez poser vos questions dès que vos notes seront rédigées."
-locked_sign_in = "Connectez-vous pour interroger Cap AI sur cette réunion."
 locked_upgrade = "Avec Cap Pro, Cap AI répond à vos questions sur vos réunions."
 ready = "Cap AI est activé. Votre question est prête à être envoyée."
 send_now = "Demander"
