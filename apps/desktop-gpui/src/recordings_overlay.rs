@@ -904,8 +904,7 @@ impl Overlay {
                 MediaKind::Screenshot => {
                     cx.background_executor()
                         .spawn(async move {
-                            std::fs::copy(&path, &destination)
-                                .map(|_| ())
+                            crate::library::copy_file_to_path(&path, &destination)
                                 .map_err(|error| error.to_string())
                         })
                         .await
@@ -1008,9 +1007,7 @@ impl Overlay {
                     });
                     Ok(())
                 }
-                Ok(ShareOutcome::SignIn) => {
-                    Err(tr::editor::export::sign_in_required().to_string())
-                }
+                Ok(ShareOutcome::SignIn) => Err(tr::editor::export::sign_in_required().to_string()),
                 Ok(ShareOutcome::Upgrade) => {
                     cx.update(|cx| cx.open_url(crate::auth::PRICING_URL));
                     Err(tr::editor::export::upgrade_message().to_string())
