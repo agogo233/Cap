@@ -8,6 +8,38 @@ use crate::store::{self, DEFAULT_SERVER_URL};
 
 pub const PRICING_URL: &str = "https://cap.so/pricing?ref=desktop";
 
+pub fn offer_pro_for_links(cx: &mut gpui::App) {
+    cx.spawn(async move |cx| {
+        #[cfg(target_os = "macos")]
+        let ask = || {
+            crate::platform::confirm_above_panels(
+                crate::i18n::tr::pro_link::title(),
+                Some(crate::i18n::tr::pro_link::message()),
+                crate::i18n::tr::pro_link::upgrade(),
+                crate::i18n::tr::pro_link::not_now(),
+            )
+        };
+        #[cfg(not(target_os = "macos"))]
+        let ask = || {
+            crate::platform::confirm_dialog(
+                crate::i18n::tr::pro_link::title(),
+                crate::i18n::tr::pro_link::message(),
+                crate::i18n::tr::pro_link::upgrade(),
+                crate::i18n::tr::pro_link::not_now(),
+                false,
+            )
+        };
+        #[cfg(target_os = "linux")]
+        let upgrade = cx.background_executor().spawn(async move { ask() }).await;
+        #[cfg(not(target_os = "linux"))]
+        let upgrade = ask();
+        if upgrade {
+            cx.update(|cx| cx.open_url(PRICING_URL));
+        }
+    })
+    .detach();
+}
+
 #[derive(Debug)]
 pub enum AuthApiError {
     InvalidAuthentication,
@@ -38,9 +70,7 @@ impl std::fmt::Display for AuthApiError {
     }
 }
 
-pub fn submit_deep_link(_url: &str) {
-    // Sign-in is disabled in this build: token-bearing URLs are dropped.
-}
+pub fn submit_deep_link(_url: &str) {}
 
 pub fn sign_out() -> bool {
     store::set_auth(None)
@@ -62,7 +92,7 @@ pub fn server_url() -> String {
     normalize_server_url(&store::GeneralSettings::load().server_url)
 }
 
-fn normalize_server_url(url: &str) -> String {
+pub(crate) fn normalize_server_url(url: &str) -> String {
     if url.trim().is_empty() {
         DEFAULT_SERVER_URL.to_string()
     } else {
@@ -84,7 +114,42 @@ tokio::task_local! {
     static UPLOAD_REQUEST: UploadRequestContext;
 }
 
+pub(crate) fn upload_identity() -> (String, Option<String>) {
+    UPLOAD_REQUEST
+        .try_with(|request| (request.server_url.clone(), Some(request.owner_id.clone())))
+        .unwrap_or_else(|_| {
+            let auth = store::auth_snapshot();
+            (normalize_server_url(&auth.server_url), auth.user_id)
+        })
+}
+
 impl UploadRequestContext {
+    pub(crate) fn for_recording() -> Option<Self> {
+        let auth = store::auth_snapshot();
+        if !auth.signed_in() {
+            return None;
+        }
+        Some(Self {
+            server_url: normalize_server_url(&auth.server_url),
+            owner_id: auth.user_id.filter(|owner| !owner.is_empty())?,
+        })
+    }
+
+    pub(crate) fn matches_identity(&self, server: &str, owner: &str) -> bool {
+        self.server_url == server && self.owner_id == owner
+    }
+
+    pub(crate) fn recording_auth(&self) -> anyhow::Result<store::AuthSnapshot> {
+        let auth = store::auth_snapshot();
+        anyhow::ensure!(
+            auth.signed_in()
+                && auth.user_id.as_deref() == Some(self.owner_id.as_str())
+                && normalize_server_url(&auth.server_url) == self.server_url,
+            "The account or server changed. Start the recording again."
+        );
+        Ok(auth)
+    }
+
     pub(crate) fn for_upload(
         server_url: &str,
         owner_id: Option<&str>,
