@@ -457,6 +457,36 @@ fn receive_prefetched_frame(
     }
 }
 
+fn make_room_for_slowdown(
+    receiver: &PrefetchReceiver,
+    buffer: &mut VecDeque<PrefetchedFrame>,
+    seek_generation: u64,
+    current: u32,
+    limit: usize,
+    largest_frame_bytes: &mut usize,
+) {
+    // The producer rewinds on slowdown. Keep one copy of each nearby frame and
+    // free the channel before sleeping so it can send the missing frames.
+    let mut queued = [false; MAX_PREFETCH_BUFFER_SIZE + 1];
+    let mut keep = |frame: &PrefetchedFrame| {
+        let Some(offset) = frame.frame_number.checked_sub(current) else {
+            return false;
+        };
+        let offset = offset as usize;
+        offset <= limit && !std::mem::replace(&mut queued[offset], true)
+    };
+    buffer.retain(&mut keep);
+    for _ in 0..PREFETCH_CHANNEL_SIZE {
+        let Ok(frame) = receive_prefetched_frame(receiver, seek_generation, Duration::ZERO) else {
+            break;
+        };
+        if keep(&frame) {
+            observe_prefetched_frame(&frame, largest_frame_bytes);
+            buffer.push_back(frame);
+        }
+    }
+}
+
 fn should_reset_prefetch(
     seek_generation: u64,
     next_frame: u32,
@@ -1618,8 +1648,8 @@ impl Playback {
             raise_playback_thread_priority();
 
             // Attach this playback's audio to the session's persistent output
-            // stream. Blocks until the live callback is consuming the source,
-            // so the clock below never runs ahead of audible audio.
+            // stream. The first callback queues the start of the clip. The
+            // video clock starts when that sample reaches the device.
             diagnostic.field(Field::number(
                 "warmup_ms",
                 warmup_start.elapsed().as_millis() as u64,
@@ -1627,31 +1657,34 @@ impl Playback {
             diagnostic.stage("initializing_audio_output");
             let audio_spawn_start = Instant::now();
             let _ = audio_playhead_tx.send(playback_start_frame as f64 / fps_f64);
-            let mut audio_generation = if adopted.is_some() {
+            let audio_start = if adopted.is_some() {
                 None
             } else if !has_playback_audio(&audio_segments, has_extra_audio) {
                 info!("No audio segments found, skipping audio playback.");
                 None
             } else {
-                self.audio_output.play(PlaySpec {
+                self.audio_output.play_timed(PlaySpec {
                     segments: audio_segments.clone(),
                     music: self.music.clone(),
                     input_sounds: input_sounds.clone(),
                     project: self.project.borrow().clone(),
                     duration_secs: duration,
                     start_playhead_secs: playback_start_frame as f64 / fps_f64,
-                    playhead_rx: audio_playhead_rx.clone(),
+                    playhead_rx: audio_playhead_tx.subscribe(),
                     preview_speed: self.preview_speed.clone(),
                 })
             };
+            let mut audio_generation = audio_start.map(|(generation, _)| generation);
             let mut has_audio = audio_generation.is_some();
+            let mut start = audio_start.map_or_else(Instant::now, |(_, at)| at);
+            let clock_delay = start.saturating_duration_since(start_call);
             if let Some(telemetry) = &self.telemetry {
                 telemetry.emit(PlaybackTelemetryEvent::AudioPipelineReady {
                     elapsed: audio_spawn_start.elapsed(),
                     has_audio,
                 });
                 telemetry.emit(PlaybackTelemetryEvent::ClockStarted {
-                    elapsed: start_call.elapsed(),
+                    elapsed: clock_delay,
                 });
             }
             diagnostic.field(Field::number(
@@ -1660,11 +1693,10 @@ impl Playback {
             ));
             diagnostic.field(Field::number(
                 "clock_start_ms",
-                start_call.elapsed().as_millis() as u64,
+                clock_delay.as_millis() as u64,
             ));
             diagnostic.field(Field::flag("audio_output_started", has_audio));
             diagnostic.stage("playing");
-            let mut start = Instant::now();
             let mut clock_anchor_frame = playback_start_frame;
 
             let mut transitioned_audio = None;
@@ -1712,7 +1744,7 @@ impl Playback {
                         project,
                         duration_secs: duration,
                         start_playhead_secs: frame_number as f64 / fps_f64,
-                        playhead_rx: audio_playhead_rx.clone(),
+                        playhead_rx: audio_playhead_tx.subscribe(),
                         preview_speed: self.preview_speed.clone(),
                     });
                     let started = runtime.block_on(async {
@@ -1726,10 +1758,10 @@ impl Playback {
                         break;
                     }
                     audio_generation = Some(ticket.generation());
+                    start = ticket.audible_at();
                     transitioned_audio = Some(ticket);
                     has_audio = true;
                     clock_anchor_frame = frame_number;
-                    start = Instant::now();
                 }
                 if let Some(adoption) = adopted {
                     let Some(snapshot) = adoption.snapshot() else {
@@ -1767,8 +1799,23 @@ impl Playback {
                     let _ = frame_request_tx.send((seek_generation, target));
                     let _ = playback_position_tx.send(target);
                     event_tx.send(PlaybackEvent::Frame(target)).ok();
-                    if has_audio && audio_playhead_tx.send(target as f64 / fps_f64).is_err() {
-                        break 'playback;
+                    if let Some(generation) = audio_generation {
+                        let target_secs = target as f64 / fps_f64;
+                        let Some(audible_at) = runtime.block_on(wait_for_audio(
+                            &mut stop_rx,
+                            &seek_rx,
+                            self.audio_output.seek(generation, target_secs),
+                        )) else {
+                            continue 'playback;
+                        };
+                        if let Some(at) = audible_at {
+                            start = at;
+                        } else {
+                            start = Instant::now();
+                            if audio_playhead_tx.send(target_secs).is_err() {
+                                break 'playback;
+                            }
+                        }
                     }
                     continue;
                 }
@@ -1810,7 +1857,7 @@ impl Playback {
                             // as turning key or click sounds on. The source is
                             // installed without waiting on the device, so the
                             // video never stalls; it joins at the playhead.
-                            let ticket = self.audio_output.prepare_playback(spec);
+                            let ticket = self.audio_output.join_playback(spec);
                             audio_generation = Some(ticket.generation());
                             transitioned_audio = Some(ticket);
                             has_audio = true;
@@ -1850,6 +1897,16 @@ impl Playback {
                     self.preview_speed.get()
                 };
                 if requested_speed != speed {
+                    if speed > PreviewSpeed::NORMAL && requested_speed == PreviewSpeed::NORMAL {
+                        make_room_for_slowdown(
+                            &prefetch_rx,
+                            &mut prefetch_buffer,
+                            seek_generation,
+                            frame_number,
+                            limit_now,
+                            &mut largest_prefetched_frame_bytes,
+                        );
+                    }
                     start += speed.wall_time(
                         frame_duration,
                         frame_number.saturating_sub(clock_anchor_frame),
@@ -1867,6 +1924,15 @@ impl Playback {
                 let next_deadline = start + frame_duration.mul_f64(frame_offset / speed.as_f64());
 
                 if adopted.is_none() {
+                    if start.saturating_duration_since(Instant::now()) > frame_duration
+                        && runtime
+                            .block_on(wait_for_audio(&mut stop_rx, &seek_rx, async {
+                                tokio::time::sleep_until(start.into()).await;
+                            }))
+                            .is_none()
+                    {
+                        continue 'playback;
+                    }
                     precision_sleep_sync(next_deadline);
                 }
 
@@ -2422,6 +2488,20 @@ impl Playback {
     }
 }
 
+async fn wait_for_audio<T>(
+    stop: &mut watch::Receiver<bool>,
+    seek: &watch::Receiver<(u64, u32)>,
+    ready: impl Future<Output = T>,
+) -> Option<T> {
+    let mut newer_seek = seek.clone();
+    tokio::select! {
+        biased;
+        _ = stop.changed() => None,
+        Ok(()) = newer_seek.changed() => None,
+        value = ready => Some(value),
+    }
+}
+
 struct AdoptedPlaybackGuard(Option<crate::PreparingPlaybackAdoption>);
 
 impl Drop for AdoptedPlaybackGuard {
@@ -2464,6 +2544,19 @@ impl PlaybackHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn audio_wait_yields_to_stop_or_a_newer_seek_without_consuming_the_seek() {
+        let (stop_tx, mut stop) = watch::channel(false);
+        let (seek_tx, mut seek) = watch::channel((0, 0));
+        assert_eq!(wait_for_audio(&mut stop, &seek, async { 7 }).await, Some(7));
+        seek_tx.send((1, 700)).unwrap();
+        assert_eq!(wait_for_audio(&mut stop, &seek, async { 8 }).await, None);
+        assert!(seek.has_changed().unwrap());
+        assert_eq!(*seek.borrow_and_update(), (1, 700));
+        stop_tx.send(true).unwrap();
+        assert_eq!(wait_for_audio(&mut stop, &seek, async { 9 }).await, None);
+    }
 
     fn trailing_cursor() -> (cap_project::CursorEvents, ProjectConfiguration) {
         let cursor = cap_project::CursorEvents {
@@ -2563,35 +2656,35 @@ mod tests {
         };
 
         // Nothing asked for, nothing built.
-        assert_eq!(rebuild.poll(&start), None);
+        assert_eq!(rebuild.poll(start), None);
 
         // The first change starts building; asking never waits for it.
         rebuild.request(1);
-        assert_eq!(rebuild.poll(&start), None);
+        assert_eq!(rebuild.poll(start), None);
         // The drag moves on twice while that build runs: neither starts.
         rebuild.request(2);
         rebuild.request(3);
-        assert_eq!(rebuild.poll(&start), None);
+        assert_eq!(rebuild.poll(start), None);
         assert_eq!(*started.borrow(), [1]);
 
         // The first build lands and is handed over; only the newest value is
         // built next. The one in between never is.
         builds.borrow()[0].send("one").unwrap();
-        assert_eq!(rebuild.poll(&start), Some("one"));
+        assert_eq!(rebuild.poll(start), Some("one"));
         assert_eq!(*started.borrow(), [1, 3]);
         // Asking again for the value being built queues nothing.
         rebuild.request(4);
         rebuild.request(3);
         builds.borrow()[1].send("three").unwrap();
-        assert_eq!(rebuild.poll(&start), Some("three"));
-        assert_eq!(rebuild.poll(&start), None);
+        assert_eq!(rebuild.poll(start), Some("three"));
+        assert_eq!(rebuild.poll(start), None);
 
         // A build that died is forgotten, and the next request starts.
         rebuild.request(5);
-        assert_eq!(rebuild.poll(&start), None);
+        assert_eq!(rebuild.poll(start), None);
         builds.borrow_mut().pop();
         rebuild.request(6);
-        assert_eq!(rebuild.poll(&start), None);
+        assert_eq!(rebuild.poll(start), None);
 
         assert_eq!(*started.borrow(), [1, 3, 5, 6]);
     }
@@ -2979,6 +3072,66 @@ mod tests {
             segment_index: 0,
             transition: None,
         }
+    }
+
+    #[test]
+    fn slowdown_releases_a_full_channel_and_keeps_nearby_frames_from_this_seek() {
+        let (sender, receiver) = prefetch_channel(PREFETCH_CHANNEL_SIZE);
+        let mut queued = (0..INITIAL_PREFETCH_BUFFER_SIZE)
+            .map(|i| prefetched_frame(2, 99 + 3 * i as u32))
+            .collect();
+        for (generation, frame) in [(1, 103), (2, 132), (2, 104), (2, 135)] {
+            assert!(sender.try_send(prefetched_frame(generation, frame)).is_ok());
+        }
+        let mut largest = 0;
+        make_room_for_slowdown(
+            &receiver,
+            &mut queued,
+            2,
+            102,
+            INITIAL_PREFETCH_BUFFER_SIZE,
+            &mut largest,
+        );
+        assert_eq!(
+            queued
+                .iter()
+                .map(|frame| frame.frame_number)
+                .collect::<Vec<_>>(),
+            [102, 105, 108, 111, 104]
+        );
+        assert_eq!(largest, prefetched_frame(2, 104).byte_len());
+        for frame in [103, 106, 107, 109] {
+            assert!(sender.try_send(prefetched_frame(2, frame)).is_ok());
+        }
+    }
+
+    #[test]
+    fn repeated_slowdowns_keep_one_copy_per_frame_in_the_new_window() {
+        let (sender, receiver) = prefetch_channel(PREFETCH_CHANNEL_SIZE);
+        let first = u32::MAX - MAX_PREFETCH_BUFFER_SIZE as u32;
+        let mut queued: VecDeque<_> = (first..=u32::MAX)
+            .chain([first, u32::MAX])
+            .map(|number| prefetched_frame(1, number))
+            .collect();
+        for number in [first, first + 1, first + 2, u32::MAX] {
+            assert!(sender.try_send(prefetched_frame(1, number)).is_ok());
+        }
+        let mut largest = 0;
+        make_room_for_slowdown(
+            &receiver,
+            &mut queued,
+            1,
+            first,
+            MAX_PREFETCH_BUFFER_SIZE,
+            &mut largest,
+        );
+        assert!(
+            queued
+                .iter()
+                .map(|frame| frame.frame_number)
+                .eq(first..=u32::MAX)
+        );
+        assert!(receiver.frames.try_recv().is_err());
     }
 
     #[test]

@@ -226,3 +226,105 @@ async fn mp4_progress_cancellation_wins_over_hardware_failure() {
         }
     }
 }
+
+#[tokio::test]
+#[ignore = "requires ffmpeg and a wgpu adapter"]
+async fn mp4_cancellation_never_leaves_a_partial_or_replaces_a_previous_export() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = directory.path().join("project.cap");
+    create_project(&project);
+    let output = directory.path().join("export.mp4");
+
+    for existing in [false, true] {
+        if existing {
+            fs::write(&output, b"previous").unwrap();
+        }
+        let base = Box::pin(
+            ExporterBase::builder(project.clone())
+                .with_config(ProjectConfiguration::default())
+                .with_output_path(output.clone())
+                .build(),
+        )
+        .await
+        .unwrap();
+        let result = Box::pin(settings().export(base, |frame| frame < 2)).await;
+        assert_eq!(result, Err("Export cancelled".into()));
+        if existing {
+            assert_eq!(fs::read(&output).unwrap(), b"previous");
+        } else {
+            assert!(!output.exists());
+        }
+        assert_eq!(
+            fs::read_dir(directory.path()).unwrap().count(),
+            1 + usize::from(existing)
+        );
+    }
+    assert_eq!(export(&project, &output).await.unwrap(), output);
+    assert_rendered(&output, 10);
+}
+
+#[tokio::test]
+#[ignore = "requires ffmpeg and a wgpu adapter"]
+async fn mp4_does_not_replace_a_file_created_while_encoding() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = directory.path().join("project.cap");
+    create_project(&project);
+    let output = directory.path().join("export.mp4");
+    let base = Box::pin(
+        ExporterBase::builder(project)
+            .with_config(ProjectConfiguration::default())
+            .with_output_path(output.clone())
+            .build(),
+    )
+    .await
+    .unwrap();
+    let destination = output.clone();
+    let result = Box::pin(settings().export(base, move |frame| {
+        if frame == 2 {
+            fs::write(&destination, b"appeared").unwrap();
+        }
+        true
+    }))
+    .await;
+    assert!(result.is_err());
+    assert_eq!(fs::read(&output).unwrap(), b"appeared");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+}
+
+#[cfg(feature = "test-hooks")]
+#[tokio::test]
+#[ignore = "requires ffmpeg and a wgpu adapter"]
+async fn turbo_fallback_keeps_the_previous_mp4_until_success() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = directory.path().join("project.cap");
+    create_project(&project);
+    let output = directory.path().join("previous.mp4");
+    fs::write(&output, b"previous").unwrap();
+    let mut base = Box::pin(
+        ExporterBase::builder(project)
+            .with_config(ProjectConfiguration::default())
+            .with_output_path(output.clone())
+            .build_for_mp4(Default::default()),
+    )
+    .await
+    .unwrap();
+    let total = base.total_frames(settings().fps);
+    base.fail_turbo_chunk(0);
+    let destination = output.clone();
+    let path = Box::pin(settings().export_prepared_turbo(
+        base,
+        cap_export::mp4::turbo::TurboOptions {
+            chunks: Some(2),
+            strict: false,
+        },
+        move |_| {
+            assert_eq!(fs::read(&destination).unwrap(), b"previous");
+            true
+        },
+    ))
+    .await
+    .unwrap();
+    assert_eq!(path, output);
+    assert_rendered(&path, total);
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+}

@@ -4970,7 +4970,7 @@ pub(crate) async fn run_export(
         (PreparedBase::Mp4(base), total)
     } else {
         let base = builder
-            .build_video_only()
+            .build_video_only_with_cancellation(cancel.clone())
             .await
             .map_err(|error| error.to_string())?;
         let total = base.total_frames(fps);

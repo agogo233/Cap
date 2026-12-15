@@ -45,6 +45,9 @@ use crate::{
     ui::{TextInput, TextInputEvent, TextInputState},
 };
 
+mod share;
+use crate::meetings::share::ShareOp;
+
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(800);
 const SAVE_MAX_WAIT: Duration = Duration::from_secs(3);
 const TITLE_DEBOUNCE: Duration = Duration::from_millis(600);
@@ -135,6 +138,12 @@ enum PaneAction {
     RegenerateWith(String),
     Microphone(Option<String>),
     Language(String),
+    ShareCopy,
+    ShareOpen,
+    ShareUpdate,
+    ShareMyNotes(bool),
+    ShareTranscript(bool),
+    ShareStop,
 }
 
 enum Popover {
@@ -343,6 +352,16 @@ pub struct Pane {
     /// The page's header as its own view, so a key typed in the summary
     /// below does not rebuild it (made when the page first shows).
     header_view: Option<Entity<HeaderView>>,
+    share: crate::meetings::share::ShareState,
+    share_asking: Option<(String, Task<()>)>,
+    share_changed: (bool, bool),
+    share_check: Option<Task<()>>,
+    share_check_transcript: bool,
+    share_retry_at: Option<Instant>,
+    share_after_sign_in: Option<(String, ShareOp)>,
+    /// The note whose share was sent right after a sign-in.
+    share_signed_in: Option<String>,
+    share_anchor: Rc<Cell<Option<Point<Pixels>>>>,
     #[cfg(debug_assertions)]
     debug_stream_text: String,
     _subscriptions: Vec<Subscription>,
@@ -607,6 +626,15 @@ impl Pane {
         if let Some(cap_ai) = CapAi::global(cx) {
             subscriptions.push(cx.subscribe(&cap_ai, Self::on_cap_ai_event));
         }
+        if let Some(sign_in) = crate::sign_in::SignIn::try_global(cx) {
+            subscriptions.push(cx.subscribe(&sign_in, |this, _, event, cx| {
+                this.on_sign_in(event, cx)
+            }));
+        }
+        let sharing = crate::meetings::share::Sharing::global(cx);
+        subscriptions.push(cx.subscribe(&sharing, |this, _, event, cx| {
+            this.on_sharing(event, cx)
+        }));
         let mut this = Self {
             store,
             root,
@@ -679,6 +707,15 @@ impl Pane {
             page_width: 800.,
             banner_height: Rc::new(Cell::new(0.)),
             header_view: None,
+            share: Default::default(),
+            share_asking: None,
+            share_changed: (false, false),
+            share_check: None,
+            share_check_transcript: false,
+            share_retry_at: None,
+            share_after_sign_in: None,
+            share_signed_in: None,
+            share_anchor: Rc::new(Cell::new(None)),
             #[cfg(debug_assertions)]
             debug_stream_text: String::new(),
             _subscriptions: subscriptions,
@@ -833,6 +870,8 @@ impl Pane {
         if has_enhanced_now && !had_enhanced && !self.streaming {
             self.settle_enhanced(cx);
         }
+        self.sync_share();
+        self.check_share(false, share::CHECK_AFTER, cx);
         self.sync_bar(cx);
         cx.notify();
     }
@@ -894,6 +933,14 @@ impl Pane {
         self.panel_open = false;
         let meta = id.and_then(|id| self.store.read(cx).get(&id).cloned());
         self.doc = meta.clone();
+        self.share = meta
+            .as_ref()
+            .map(crate::meetings::share::ShareState::of)
+            .unwrap_or_default();
+        self.share_changed = (false, false);
+        self.share_check = None;
+        self.share_check_transcript = false;
+        self.share_after_sign_in = None;
         let Some(meta) = meta else {
             self.transcript.update(cx, |t, cx| t.set_doc(None, cx));
             self.bar.update(cx, |b, cx| b.set_doc(None, false, cx));
@@ -1067,6 +1114,7 @@ impl Pane {
         if std::mem::take(&mut self.focus_body_on_load) {
             self.focus_body(window, cx);
         }
+        self.check_share(true, Duration::ZERO, cx);
         self.sync_bar(cx);
         cx.notify();
     }
@@ -1747,6 +1795,7 @@ impl Pane {
             .items_center()
             .justify_end()
             .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            .children(self.render_share(cx))
             .when(self.doc.is_some(), |el| {
                 el.child(
                     style::icon_button(
@@ -2470,6 +2519,7 @@ impl Pane {
                 tracing::warn!(%error, "could not save the notes");
             }
         });
+        self.check_share(false, share::CHECK_AFTER, cx);
     }
 
     pub fn flush_saves(&mut self, cx: &mut Context<Self>) {
@@ -2533,6 +2583,25 @@ impl Pane {
         let Some(id) = self.doc_id() else {
             return;
         };
+        match event {
+            MeetingEvent::CapabilitiesChanged => cx.notify(),
+            MeetingEvent::TranscriptChanged { doc_id }
+                if *doc_id == id && !self.bar.read(cx).recording(cx) =>
+            {
+                self.check_share(true, share::CHECK_AFTER, cx)
+            }
+            MeetingEvent::SpeakerRenamed { doc_id, .. }
+            | MeetingEvent::RecordingStopped { doc_id, .. }
+                if *doc_id == id =>
+            {
+                self.check_share(true, share::CHECK_AFTER, cx)
+            }
+            MeetingEvent::NotesProgress {
+                doc_id,
+                stage: NotesStage::Done,
+            } if *doc_id == id => self.check_share(false, share::CHECK_AFTER, cx),
+            _ => {}
+        }
         match event {
             MeetingEvent::NotesProgress { doc_id, stage } if *doc_id == id => {
                 if self.stopped.as_deref() == Some(id.as_str()) {
@@ -2860,7 +2929,9 @@ impl Pane {
         let options = options.unwrap_or_default();
         let access = crate::meetings::RepairAccess::manual();
         let task = self.after_saves(cx, move |cx| {
-            meetings.update(cx, |m, cx| m.generate_notes_for(access, &id, options, cx))
+            meetings.update(cx, |m, cx| {
+                m.generate_notes_for(access, &id, options, None, cx)
+            })
         });
         self.generation = Some(task);
         self.sync_bar(cx);
@@ -3255,6 +3326,12 @@ impl Pane {
                     cx,
                 );
             }
+            action @ (PaneAction::ShareCopy
+            | PaneAction::ShareOpen
+            | PaneAction::ShareUpdate
+            | PaneAction::ShareMyNotes(_)
+            | PaneAction::ShareTranscript(_)
+            | PaneAction::ShareStop) => self.run_share(&action, window, cx),
         }
         cx.notify();
     }
@@ -4999,6 +5076,8 @@ impl Render for Pane {
             );
             if matches!(open.id, "documents-mic-menu" | "documents-language-menu") {
                 menu::float_above(open.position, panel)
+            } else if open.id == share::SHARE_MENU {
+                menu::float_from_right(open.position, panel)
             } else {
                 menu::float(open.position, panel)
             }

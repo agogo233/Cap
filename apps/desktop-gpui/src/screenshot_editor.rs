@@ -266,15 +266,14 @@ pub enum ExportRequest {
     },
 }
 
-fn unaligned_capture_pixels(
+fn unstyled_capture_stride(
     source: &DecodedFrame,
     config: &ProjectConfiguration,
     limit: u32,
-) -> Option<crate::screenshot_export::RawFrame> {
+) -> Option<u32> {
     let width = source.width();
     let height = source.height();
-    if (width.is_multiple_of(4) && height.is_multiple_of(2))
-        || width == 0
+    if width == 0
         || height == 0
         || width.max(height) > limit
         || source.format() != cap_rendering::PixelFormat::Rgba
@@ -289,8 +288,19 @@ fn unaligned_capture_pixels(
     {
         return None;
     }
-    // Centring an odd capture on the video renderer's aligned canvas samples
-    // between pixels. The still source already contains any applied canvas edits.
+    // Canvas edits are already in the source. Even aligned stills lose low-alpha
+    // colors in an 8-bit premultiplied round trip through the renderer.
+    Some(stride)
+}
+
+fn unstyled_capture_pixels(
+    source: &DecodedFrame,
+    config: &ProjectConfiguration,
+    limit: u32,
+) -> Option<crate::screenshot_export::RawFrame> {
+    unstyled_capture_stride(source, config, limit)?;
+    let width = source.width();
+    let height = source.height();
     Some(crate::screenshot_export::RawFrame {
         rgba: source.data().to_vec(),
         width,
@@ -336,7 +346,8 @@ pub async fn run_still_renderer(
     };
     let _ = setup_tx.send(Ok(()));
 
-    let decoded = DecodedFrame::new_with_arc(source.rgba, source.width, source.height);
+    let decoded = DecodedFrame::new_with_arc(source.rgba.clone(), source.width, source.height);
+    let limit = constants.device.limits().max_texture_dimension_2d;
 
     let mut frame_renderer = FrameRenderer::new(&constants);
     let mut layers = RendererLayers::new_with_options(
@@ -350,16 +361,28 @@ pub async fn run_still_renderer(
         if dirty {
             dirty = false;
             let update = config_rx.borrow_and_update().clone();
-            match render_still(
-                &constants,
-                &mut frame_renderer,
-                &mut layers,
-                &decoded,
-                &update.config,
-                None,
-            )
-            .await
-            {
+            let preview =
+                if let Some(stride) = unstyled_capture_stride(&decoded, &update.config, limit) {
+                    Ok(RenderedFrame {
+                        data: source.rgba.clone(),
+                        width: source.width,
+                        height: source.height,
+                        padded_bytes_per_row: stride,
+                        frame_number: 0,
+                        target_time_ns: 0,
+                    })
+                } else {
+                    render_still(
+                        &constants,
+                        &mut frame_renderer,
+                        &mut layers,
+                        &decoded,
+                        &update.config,
+                        None,
+                    )
+                    .await
+                };
+            match preview {
                 Ok(frame) => {
                     if frame_tx.send_async((frame, update.revision)).await.is_err() {
                         break;
@@ -380,11 +403,7 @@ pub async fn run_still_renderer(
                 let Some(ExportRequest::Render { config, reply }) = request else {
                     break;
                 };
-                if let Some(raw) = unaligned_capture_pixels(
-                    &decoded,
-                    &config,
-                    constants.device.limits().max_texture_dimension_2d,
-                ) {
+                if let Some(raw) = unstyled_capture_pixels(&decoded, &config, limit) {
                     let _ = reply.send(Ok(raw));
                     continue;
                 }
@@ -460,10 +479,35 @@ async fn render_still(
         &zoom_timeline,
     );
 
-    frame_renderer
+    let mut frame = frame_renderer
         .render_immediate(segment_frames, uniforms, &cursor_events, true, layers)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    restore_still_alpha(&mut frame, &config.background.source);
+    Ok(frame)
+}
+
+fn restore_still_alpha(frame: &mut RenderedFrame, source: &BackgroundSource) {
+    // The display blends into premultiplied color or clear targets. Real image
+    // backgrounds are copied as straight RGBA and cannot use this conversion.
+    let premultiplied = match source {
+        BackgroundSource::Color { alpha, .. } => *alpha < 255,
+        BackgroundSource::Image { path } | BackgroundSource::Wallpaper { path } => {
+            path.as_deref().is_none_or(str::is_empty)
+        }
+        BackgroundSource::Gradient { .. } | BackgroundSource::AnimatedGradient { .. } => false,
+    };
+    let stride = frame.padded_bytes_per_row as usize;
+    let row_bytes = frame.width as usize * 4;
+    if !premultiplied || row_bytes == 0 || stride < row_bytes {
+        return;
+    }
+    for row in Arc::make_mut(&mut frame.data)
+        .chunks_exact_mut(stride)
+        .take(frame.height as usize)
+    {
+        cap_gpui_kernels::screenshot::demultiply(&mut row[..row_bytes]);
+    }
 }
 
 /// The export render -- `render_screenshot_png`'s upscale + unpad
@@ -5274,25 +5318,81 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plain_aligned_capture_keeps_low_alpha_colors_without_bypassing_styles() {
+        let pixels = [17, 30, 77, 1, 201, 91, 13, 37].repeat(4);
+        let source = DecodedFrame::new(pixels.clone(), 4, 2);
+        let plain = crate::screenshot_output::capture_config();
+        let raw = unstyled_capture_pixels(&source, &plain, 8192).unwrap();
+        assert_eq!(raw.rgba, pixels);
+        assert!(unstyled_capture_pixels(&source, &plain, 3).is_none());
+
+        let mut graded = plain.clone();
+        graded.color_correction.screen.exposure = 0.5;
+        let mut cropped = plain.clone();
+        cropped.background.crop = Some(cap_project::Crop {
+            position: cap_project::XY::new(1, 0),
+            size: cap_project::XY::new(2, 2),
+        });
+        let mut resized = plain.clone();
+        resized.aspect_ratio = Some(cap_project::AspectRatio::Square);
+        let mut painted = plain;
+        painted.background.source = BackgroundSource::Color {
+            value: [12, 45, 67],
+            alpha: 255,
+        };
+        for config in [graded, cropped, resized, painted] {
+            assert!(unstyled_capture_pixels(&source, &config, 8192).is_none());
+        }
+    }
+
+    #[test]
+    fn still_readback_restores_straight_alpha_and_leaves_row_padding_alone() {
+        let bytes = vec![37, 37, 0, 37, 8, 3, 2, 9, 64, 16, 32, 128, 1, 2, 3, 4];
+        let mut frame = RenderedFrame {
+            data: Arc::new(bytes.clone()),
+            width: 1,
+            height: 2,
+            padded_bytes_per_row: 8,
+            frame_number: 0,
+            target_time_ns: 0,
+        };
+        restore_still_alpha(
+            &mut frame,
+            &BackgroundSource::Image {
+                path: Some("background.png".into()),
+            },
+        );
+        assert_eq!(*frame.data, bytes);
+        restore_still_alpha(
+            &mut frame,
+            &crate::screenshot_output::capture_config().background.source,
+        );
+        assert_eq!(
+            frame.data.as_slice(),
+            [255, 255, 0, 37, 8, 3, 2, 9, 128, 32, 64, 128, 1, 2, 3, 4]
+        );
+    }
+
+    #[test]
     fn plain_odd_capture_keeps_exact_pixels_without_bypassing_edits() {
         let pixels: Vec<u8> = (0..60).collect();
         let source = DecodedFrame::new(pixels.clone(), 5, 3);
         let plain = crate::screenshot_output::capture_config();
-        let raw = unaligned_capture_pixels(&source, &plain, 8192).unwrap();
+        let raw = unstyled_capture_pixels(&source, &plain, 8192).unwrap();
         let out = crate::screenshot_export::composite(&raw, &plain);
         assert_eq!((out.width, out.height), (5, 3));
         assert_eq!(out.rgba, pixels);
-        assert!(unaligned_capture_pixels(&source, &plain, 4).is_none());
+        assert!(unstyled_capture_pixels(&source, &plain, 4).is_none());
 
         let mut styled = plain.clone();
         styled.background.padding = 4.;
-        assert!(unaligned_capture_pixels(&source, &styled, 8192).is_none());
+        assert!(unstyled_capture_pixels(&source, &styled, 8192).is_none());
         let mut redacted = plain;
         let mut mask = arrow("redaction", 4.);
         mask.annotation_type = cap_project::AnnotationType::Mask;
         mask.mask_type = Some(cap_project::MaskType::Pixelate);
         redacted.annotations.push(mask);
-        assert!(unaligned_capture_pixels(&source, &redacted, 8192).is_none());
+        assert!(unstyled_capture_pixels(&source, &redacted, 8192).is_none());
     }
 
     /// A padded canvas whose export wanted 36104 x 28880 (past the 8192 px
@@ -5864,6 +5964,99 @@ mod tests {
             project_lost: false,
             project_missing: false,
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[cfg_attr(not(target_os = "macos"), ignore = "requires a wgpu adapter")]
+    async fn still_preview_and_export_keep_opaque_and_translucent_edges() {
+        let mut source = synthetic_source(640, 360);
+        for (index, pixel) in Arc::make_mut(&mut source.rgba)
+            .chunks_exact_mut(4)
+            .enumerate()
+        {
+            let (x, y) = (index % 640, index / 640);
+            if x == 0 || x == 639 || y == 0 || y == 359 {
+                let alpha = ((x * 37 + y * 41) % 256) as u8;
+                let color = match (alpha, (x + y) % 2) {
+                    (0, _) => [0; 4],
+                    (_, 0) => [255, 0, 0, alpha],
+                    _ => [255, 255, 0, alpha],
+                };
+                pixel.copy_from_slice(&color);
+            }
+        }
+        Arc::make_mut(&mut source.rgba)[..4].copy_from_slice(&[17, 30, 77, 1]);
+        let expected = source.rgba.clone();
+        let config = crate::screenshot_output::capture_config();
+        source.config = config.clone();
+        let (config_tx, config_rx) = tokio::sync::watch::channel(ConfigUpdate {
+            revision: 0,
+            config: config.clone(),
+        });
+        let (export_tx, export_rx) = tokio::sync::mpsc::channel(1);
+        let (frame_tx, frame_rx) = flume::bounded(1);
+        let (setup_tx, setup_rx) = flume::bounded(1);
+        let renderer = tokio::spawn(run_still_renderer(
+            source, config_rx, export_rx, frame_tx, setup_tx,
+        ));
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            setup_rx.recv_async().await.unwrap().unwrap();
+            let (frame, _) = frame_rx.recv_async().await.unwrap();
+            assert_eq!((frame.width, frame.height), (640, 360));
+            assert!(Arc::ptr_eq(&frame.data, &expected));
+            let preview = cap_gpui_kernels::frame::unpad_rows(
+                &frame.data,
+                frame.width as usize * 4,
+                frame.padded_bytes_per_row as usize,
+                frame.height as usize,
+            )
+            .unwrap();
+            let (reply, receive) = tokio::sync::oneshot::channel();
+            export_tx
+                .send(ExportRequest::Render {
+                    config: config.clone(),
+                    reply,
+                })
+                .await
+                .expect("renderer stopped before export");
+            let raw = receive.await.unwrap().unwrap();
+            let saved = crate::screenshot_export::composite(&raw, &config);
+            assert_eq!((saved.width, saved.height), (640, 360));
+            for (stage, data) in [("preview", &preview[..]), ("export", &saved.rgba[..])] {
+                assert_eq!(data.len(), expected.len());
+                if let Some((i, (actual, original))) = data
+                    .chunks_exact(4)
+                    .zip(expected.chunks_exact(4))
+                    .enumerate()
+                    .find(|(_, (a, b))| a != b)
+                {
+                    panic!(
+                        "{stage} pixel ({}, {}) was {actual:?}, expected {original:?}",
+                        i % 640,
+                        i / 640
+                    );
+                }
+            }
+            let mut styled = config;
+            styled.background.source = BackgroundSource::Color {
+                value: [0, 0, 0],
+                alpha: 0,
+            };
+            config_tx
+                .send(ConfigUpdate {
+                    revision: 1,
+                    config: styled,
+                })
+                .unwrap();
+            let (frame, revision) = frame_rx.recv_async().await.unwrap();
+            assert_eq!(revision, 1);
+            assert!(!Arc::ptr_eq(&frame.data, &expected));
+            assert_eq!(&frame.data[4..8], &expected[4..8]);
+            drop(export_tx);
+            renderer.await.unwrap();
+        })
+        .await
+        .expect("screenshot renderer timed out");
     }
 
     struct DragResult {

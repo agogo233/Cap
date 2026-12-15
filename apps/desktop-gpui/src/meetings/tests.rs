@@ -138,6 +138,80 @@ fn only_an_untouched_new_plain_note_can_start_automatic_notes() {
     assert!(fresh(&meta));
 }
 
+#[gpui::test]
+fn prepared_notes_start_webhooks_only_on_the_first_recording(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = cx.update(|cx| {
+        super::Meetings::install_for_tests(Default::default(), dir.path().join("calendar"), cx)
+    });
+    let library = Library::open(dir.path().join("documents")).unwrap();
+    meetings.update(cx, |m, _| {
+        m.library = Some(library.clone());
+        let created = m.open_doc(&super::Origin::default()).unwrap().4;
+        assert!(created.first_recording);
+        assert!(created.fresh_for_summary);
+
+        for (index, title) in ["Planning", ""].into_iter().enumerate() {
+            let mut note = library
+                .create(DocKind::Note, Utc::now(), index as u64)
+                .unwrap();
+            note.title = title.into();
+            library.save(&note).unwrap();
+            if title.is_empty() {
+                let notes = cap_notes::Document::from_markdown("Discuss the launch date");
+                library.write_notes(&note.id, &notes.to_json()).unwrap();
+            }
+            let origin = super::Origin {
+                resume_doc: Some(note.id.clone()),
+                ..Default::default()
+            };
+            let start = m.open_doc(&origin).unwrap().4;
+            assert!(start.first_recording);
+            assert!(!start.fresh_for_summary);
+
+            let (mut retry, _, _, _, start) = m.open_doc(&origin).unwrap();
+            assert!(start.first_recording);
+            retry.meeting.as_mut().unwrap().started_at = Some(Utc::now());
+            persist::register_capture(&library, &mut retry).unwrap();
+            let resumed = m.open_doc(&origin).unwrap().4;
+            assert!(!resumed.first_recording);
+            assert!(!resumed.fresh_for_summary);
+        }
+    });
+}
+
+#[gpui::test]
+fn an_existing_transcript_prevents_webhook_replay_without_a_start_time(
+    cx: &mut gpui::TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = cx.update(|cx| {
+        super::Meetings::install_for_tests(Default::default(), dir.path().join("calendar"), cx)
+    });
+    let library = Library::open(dir.path().join("documents")).unwrap();
+    let note = library.create(DocKind::Meeting, Utc::now(), 1).unwrap();
+    let path = library.transcript_path(&note.id).unwrap();
+    append_jsonl(
+        &path,
+        &[LogLine::Upsert {
+            utterance: Utterance {
+                id: "previous".into(),
+                text: "Earlier meeting".into(),
+                ..Default::default()
+            },
+        }],
+    )
+    .unwrap();
+    meetings.update(cx, |m, _| {
+        m.library = Some(library);
+        let origin = super::Origin {
+            resume_doc: Some(note.id),
+            ..Default::default()
+        };
+        assert!(!m.open_doc(&origin).unwrap().4.first_recording);
+    });
+}
+
 struct SimSource {
     aligner: Aligner,
     device_rate_scale: f64,
@@ -4056,6 +4130,142 @@ pub(crate) fn voice_choice_meeting(
     let doc = meta.id.clone();
     meetings.update(cx, |m, _| m.library = Some(library));
     (meetings, doc, dir)
+}
+
+#[gpui::test]
+fn auto_share_uses_only_the_transcript_and_rechecks_the_choice(cx: &mut gpui::TestAppContext) {
+    use super::share::{AutoShare, Call, Published, ShareState, Sharing};
+    let (meetings, doc, dir) = voice_choice_meeting(cx);
+    crate::store::set_test_tauri_store_path(Some(dir.path().join("store")));
+    assert!(crate::store::set_auth(Some(serde_json::json!({
+        "user_id": "user",
+        "secret": { "api_key": "key" },
+        "plan": { "upgraded": true }
+    }))));
+    let library = meetings.read_with(cx, |m, _| m.library.clone().unwrap());
+    library
+        .write_notes(
+            &doc,
+            &cap_notes::Document::from_markdown("Personal reminder").to_json(),
+        )
+        .unwrap();
+    let script = cx.update(Sharing::script);
+    let prepare = |enabled, transcript, cx: &mut gpui::TestAppContext| {
+        meetings.update(cx, |m, _| {
+            m.settings.notes.auto_share = enabled;
+            m.settings.notes.auto_share_transcript = transcript;
+            m.prepare_notes(&doc, &super::GenerateOptions::default(), AutoShare::new(m))
+                .unwrap()
+        })
+    };
+    let private = prepare(false, true, cx);
+    assert!(private.auto_share.is_none());
+    assert!(
+        private.body["rawNotesMarkdown"]
+            .as_str()
+            .unwrap()
+            .contains("Personal reminder")
+    );
+    let settle = |cx: &mut gpui::TestAppContext| {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            assert!(crate::meetings_ui::documents::flush_writer(
+                Duration::from_secs(5)
+            ));
+        }
+        cx.run_until_parked();
+    };
+    let pending = prepare(true, true, cx).auto_share.unwrap();
+    meetings.update(cx, |m, cx| {
+        m.settings.notes.auto_share = false;
+        pending.publish(m, doc.clone(), cx);
+    });
+    settle(cx);
+    assert!(script.calls().is_empty());
+
+    library
+        .write_enhanced(
+            &doc,
+            &cap_notes::Document::from_markdown("Public summary").to_json(),
+        )
+        .unwrap();
+    let queued = prepare(true, true, cx).auto_share.unwrap();
+    meetings.update(cx, |m, cx| {
+        queued.publish(m, doc.clone(), cx);
+        m.settings.notes.auto_share = false;
+    });
+    settle(cx);
+    assert!(script.calls().is_empty());
+
+    for (index, (before, after, at_send)) in [
+        (false, false, false),
+        (true, false, true),
+        (false, true, true),
+        (true, true, false),
+        (true, true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let prepared = prepare(true, before, cx);
+        assert_eq!(prepared.body["rawNotesMarkdown"], "");
+        assert!(!prepared.body.to_string().contains("Personal reminder"));
+        script.answer_now(Ok(Some(Published {
+            id: "cap1".into(),
+            share_url: "https://cap.test/s/cap1".into(),
+            created: true,
+        })));
+        meetings.update(cx, |m, cx| {
+            m.settings.notes.auto_share_transcript = after;
+            prepared.auto_share.unwrap().publish(m, doc.clone(), cx);
+            m.settings.notes.auto_share_transcript = at_send;
+        });
+        settle(cx);
+        let calls = script.calls();
+        assert_eq!(calls.len(), index + 1);
+        let Call::Publish(note) = &calls[index] else {
+            panic!("expected a new link")
+        };
+        assert_eq!(note.transcript.is_some(), before && after && at_send);
+        assert!(note.notes_markdown.is_empty());
+        let mut meta = library.load(&doc).unwrap();
+        let state = ShareState::of(&meta);
+        assert!(state.link.is_some());
+        assert_eq!(state.include_transcript, before && after && at_send);
+        assert!(!state.include_my_notes);
+        ShareState::default().store(&mut meta);
+        library.save(&meta).unwrap();
+    }
+    meetings.update(cx, |m, cx| {
+        m.set_capabilities_for_tests(super::Capabilities::default(), cx);
+    });
+    let unsupported = prepare(true, true, cx);
+    assert!(unsupported.auto_share.is_none());
+    assert!(
+        unsupported.body["rawNotesMarkdown"]
+            .as_str()
+            .unwrap()
+            .contains("Personal reminder")
+    );
+    meetings.update(cx, |m, cx| {
+        m.set_capabilities_for_tests(
+            super::Capabilities {
+                note_sharing: true,
+                ..super::Capabilities::default()
+            },
+            cx,
+        );
+    });
+    std::fs::write(library.transcript_path(&doc).unwrap(), "").unwrap();
+    let unspoken = prepare(true, true, cx);
+    assert!(unspoken.auto_share.is_none());
+    assert!(
+        unspoken.body["rawNotesMarkdown"]
+            .as_str()
+            .unwrap()
+            .contains("Personal reminder")
+    );
+    crate::store::set_test_tauri_store_path(None);
 }
 
 fn saved_transcript(

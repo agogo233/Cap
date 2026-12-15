@@ -4316,6 +4316,10 @@ mod managed_worker_tests {
             .unwrap()
             .unwrap();
         assert_eq!(export.presentation_secs(), Some(0.0));
+        assert!(matches!(
+            decoder.get_frame_for_clip(5.0, true, f64::INFINITY).await,
+            Err(ExportDecodeError::Failed)
+        ));
         drop(decoder);
         join.join().unwrap();
     }
