@@ -68,6 +68,8 @@ const SAVE_DEBOUNCE: Duration = Duration::from_millis(1000);
 
 /// `Header.tsx:112` -- `h-14`.
 const HEADER_HEIGHT: f32 = 52.;
+pub const TRAFFIC_LIGHTS: Point<Pixels> = gpui::point(px(16.), px((HEADER_HEIGHT - 14.) / 2.));
+const WINDOW_BUTTON_SPACE: f32 = 68.;
 /// `AnnotationConfig.tsx:44` -- `h-11`.
 const CONFIG_BAR_HEIGHT: f32 = 44.;
 /// `LayersPanel.tsx:203` -- `w-56`.
@@ -1183,6 +1185,8 @@ pub struct ScreenshotEditorWindow {
     bg_image_task: Option<gpui::Task<()>>,
     border_body: ui::CollapsibleState,
     hex_inputs: HashMap<HexTarget, Entity<ui::TextInputState>>,
+    color_picker: Option<(HexTarget, ui::ColorPickerSnapshot)>,
+    color_drag: Option<editor_sidebar::ColorPickerDrag>,
     pub(crate) text_subscriptions: Vec<gpui::Subscription>,
     slider_tracks: HashMap<StyleSlider, ui::SliderTrack>,
     active_slider: Option<StyleSlider>,
@@ -1278,6 +1282,8 @@ impl ScreenshotEditorWindow {
             bg_image_task: None,
             border_body: ui::CollapsibleState::new(false),
             hex_inputs: HashMap::new(),
+            color_picker: None,
+            color_drag: None,
             text_subscriptions: Vec::new(),
             slider_tracks: StyleSlider::ALL
                 .into_iter()
@@ -1315,7 +1321,8 @@ impl ScreenshotEditorWindow {
         this.init_annotation_inputs(window, cx);
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
-                let mut changed = false;
+                let mut changed = this.color_picker.is_some();
+                this.close_color_picker();
                 if let Some(dialog) = this.crop.as_mut()
                     && dialog.state.keys.release()
                 {
@@ -1642,6 +1649,7 @@ impl ScreenshotEditorWindow {
         if self.canvas.reloading {
             return;
         }
+        self.close_color_picker();
         self.end_slider(cx);
         self.finish_annotation_history_edit(window, cx);
         let Some(config) = self.history.undo().cloned() else {
@@ -1654,6 +1662,7 @@ impl ScreenshotEditorWindow {
         if self.canvas.reloading {
             return;
         }
+        self.close_color_picker();
         self.end_slider(cx);
         self.finish_annotation_history_edit(window, cx);
         let Some(config) = self.history.redo().cloned() else {
@@ -2159,6 +2168,36 @@ impl ScreenshotEditorWindow {
         }
     }
 
+    fn pick_background_color(
+        &mut self,
+        value: cap_project::Color,
+        alpha: u8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let source = BackgroundSource::Color { value, alpha };
+        let background = &self.project.background;
+        if alpha != 0
+            && (has_no_visible_background(&background.source)
+                || (background.padding == 0. && self.project.aspect_ratio.is_none()))
+        {
+            self.pick_source(source, None, window, cx);
+        } else if !matches!(
+            background.source,
+            BackgroundSource::Color { value: current, alpha: opacity }
+                if current == value && opacity == alpha
+        ) {
+            self.edit_project(
+                move |project| {
+                    project.background.source = source;
+                    true
+                },
+                window,
+                cx,
+            );
+        }
+    }
+
     fn set_hex_color(
         &mut self,
         target: HexTarget,
@@ -2166,19 +2205,20 @@ impl ScreenshotEditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if target == HexTarget::BackgroundColor {
+            let alpha = match &self.project.background.source {
+                BackgroundSource::Color { alpha, .. } if *alpha != 0 => *alpha,
+                _ => 255,
+            };
+            self.pick_background_color(color, alpha, window, cx);
+            return;
+        }
+        if self.hex_color(target) == Some(color) {
+            return;
+        }
         self.edit_project(
             move |project| {
                 match (target, &mut project.background.source) {
-                    (HexTarget::BackgroundColor, source) => {
-                        let alpha = match source {
-                            BackgroundSource::Color { alpha, .. } => *alpha,
-                            _ => 255,
-                        };
-                        *source = BackgroundSource::Color {
-                            value: color,
-                            alpha,
-                        };
-                    }
                     (HexTarget::GradientFrom, BackgroundSource::Gradient { from, .. }) => {
                         *from = color;
                     }
@@ -2248,9 +2288,7 @@ impl ScreenshotEditorWindow {
                     return;
                 };
                 let color = [rgba[0] as u16, rgba[1] as u16, rgba[2] as u16];
-                if self.hex_color(target) != Some(color) {
-                    self.set_hex_color(target, color, window, cx);
-                }
+                self.set_hex_color(target, color, window, cx);
             }
             ui::TextInputEvent::Confirmed | ui::TextInputEvent::Cancelled => {
                 self.commit_hex(target, window, cx);
@@ -2992,6 +3030,14 @@ impl ScreenshotEditorWindow {
         if event.is_held {
             return;
         }
+        if self.color_picker.is_some() {
+            if event.keystroke.key == "escape" || event.keystroke.key == "enter" {
+                self.close_color_picker();
+                cx.notify();
+            }
+            cx.stop_propagation();
+            return;
+        }
         // Every one of the three listeners bails on a focused input first.
         if ui::text_input_has_focus(window, cx) {
             return;
@@ -3195,6 +3241,7 @@ impl ScreenshotEditorWindow {
                 tools.flex_shrink_0().occlude(),
             ));
 
+        let client_caption = ui::needs_client_caption_controls(window);
         let header = div()
             .relative()
             .flex()
@@ -3204,11 +3251,9 @@ impl ScreenshotEditorWindow {
             .w_full()
             .h(px(HEADER_HEIGHT))
             .px(px(16.))
+            .when(client_caption, |header| header.pr_0().gap(px(8.)))
             .when(cfg!(target_os = "windows"), |header| {
-                header
-                    .pr_0()
-                    .gap(px(8.))
-                    .window_control_area(gpui::WindowControlArea::Drag)
+                header.window_control_area(gpui::WindowControlArea::Drag)
             })
             .flex_shrink_0()
             .border_b_1()
@@ -3217,9 +3262,8 @@ impl ScreenshotEditorWindow {
             .when(!cfg!(target_os = "windows"), |header| {
                 header.child(crate::screenshot_canvas::window::title_drag_layer())
             })
-            // The inset traffic lights' spacer (`Header.tsx:115`).
-            .when(!cfg!(target_os = "windows"), |header| {
-                header.child(div().flex().items_center().child(div().w(px(56.))))
+            .when(cfg!(target_os = "macos"), |header| {
+                header.child(div().w(px(WINDOW_BUTTON_SPACE)).flex_shrink_0())
             })
             // `absolute left-1/2 -translate-x-1/2` -- a full-width centred row
             // is the same placement without a transform, and it is not
@@ -3234,21 +3278,21 @@ impl ScreenshotEditorWindow {
                     .gap(px(8.))
                     .h_full()
                     .pr(px(8.))
-                    .when(cfg!(target_os = "windows"), |actions| {
+                    .when(client_caption, |actions| {
                         actions.h(px(32.)).flex_shrink_0().occlude()
                     })
-                    .when(!cfg!(target_os = "windows"), |actions| actions.occlude())
+                    .when(!client_caption, |actions| actions.occlude())
                     .children(self.render_save_buttons(exporting, cx)),
-            );
-
-        #[cfg(target_os = "windows")]
-        let header = header.child(ui::windows_caption_controls(
-            theme,
-            window.is_window_active(),
-            window.is_maximized(),
-            true,
-            true,
-        ));
+            )
+            .when(client_caption, |header| {
+                header.child(ui::windows_caption_controls(
+                    theme,
+                    window.is_window_active(),
+                    window.is_maximized(),
+                    true,
+                    true,
+                ))
+            });
 
         header
     }
@@ -3467,11 +3511,102 @@ impl ScreenshotEditorWindow {
             .child(self.slider(slider, None, cx))
     }
 
-    /// `RgbInput` (`ColorPicker.tsx:47-102`): a `size-8 rounded-lg` swatch
-    /// beside a hex field. The swatch opens `<input type="color">` over there;
-    /// there is no native colour panel wired to this window yet, so it is inert
-    /// here (README deviation).
-    fn render_rgb_input(&self, target: HexTarget, value: cap_project::Color) -> impl IntoElement {
+    fn close_color_picker(&mut self) {
+        self.end_color_drag();
+        self.color_picker = None;
+    }
+
+    fn end_color_drag(&mut self) {
+        if self.color_drag.take().is_some() {
+            self.history.resume(&self.project);
+        }
+    }
+
+    fn move_color_picker(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some((target, picker)), Some(drag)) = (&mut self.color_picker, self.color_drag) else {
+            return;
+        };
+        match drag {
+            editor_sidebar::ColorPickerDrag::Field => {
+                (picker.sat, picker.val) = ui::sv_from_point(picker.origin, position);
+            }
+            editor_sidebar::ColorPickerDrag::Hue => {
+                picker.hue = ui::hue_from_point(picker.origin, position);
+            }
+        }
+        let (target, rgb) = (*target, picker.rgb().map(u16::from));
+        self.set_hex_color(target, rgb, window, cx);
+        cx.notify();
+    }
+
+    fn render_color_picker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (target, snapshot) = self.color_picker?;
+        let down = |drag| {
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                if this.color_drag.replace(drag).is_none() {
+                    this.history.pause();
+                }
+                this.move_color_picker(event.position, window, cx);
+            })
+        };
+        let color = self
+            .hex_color(target)
+            .unwrap_or_else(|| snapshot.rgb().map(u16::from));
+        let picker = ui::ColorPicker::new(&self.theme, snapshot)
+            .hex_field(
+                div()
+                    .child(editor_sidebar::rgb_to_hex(color))
+                    .into_any_element(),
+            )
+            .on_sv_down(down(editor_sidebar::ColorPickerDrag::Field))
+            .on_hue_down(down(editor_sidebar::ColorPickerDrag::Hue));
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(
+                    div()
+                        .id("screenshot-picker-backdrop")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .occlude()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_color_picker();
+                            cx.notify();
+                        })),
+                )
+                .child(picker)
+                .when(self.color_drag.is_some(), |layer| {
+                    layer.child(ui::Slider::drag_layer(
+                        "screenshot-picker-drag",
+                        cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                            this.move_color_picker(event.position, window, cx);
+                        }),
+                        cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                            this.end_color_drag();
+                            cx.notify();
+                        }),
+                    ))
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn render_rgb_input(
+        &self,
+        target: HexTarget,
+        value: cap_project::Color,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = self.theme;
         div()
             .flex()
@@ -3480,11 +3615,30 @@ impl ScreenshotEditorWindow {
             .gap(px(12.))
             .child(
                 div()
+                    .id(("screenshot-swatch", target as usize))
+                    .debug_selector(|| format!("{}-swatch", target.id()))
+                    .tab_index(0)
+                    .role(gpui::Role::Button)
+                    .aria_label(tr::screenshot_editor::style::color())
+                    .cursor_pointer()
                     .size(px(32.))
                     .rounded(px(8.))
                     .border_1()
                     .border_color(theme.gray_4)
-                    .bg(color_to_hsla(value)),
+                    .bg(color_to_hsla(value))
+                    .on_click(
+                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            window.focus(&this.focus, cx);
+                            let snapshot = ui::ColorPickerSnapshot::place(
+                                event.position(),
+                                window.viewport_size(),
+                                value.map(|c| c.min(255) as u8),
+                            );
+                            this.color_picker = Some((target, snapshot));
+                            cx.notify();
+                            cx.stop_propagation();
+                        }),
+                    ),
             )
             .children(self.hex_inputs.get(&target).map(|input| {
                 ui::TextInput::plain(&theme, target.id(), input)
@@ -3812,6 +3966,7 @@ impl ScreenshotEditorWindow {
             .child(self.render_rgb_input(
                 HexTarget::BackgroundColor,
                 current.map_or(DEFAULT_COLOR, |(value, _)| value),
+                cx,
             ))
             .child(
                 div().flex().flex_row().flex_wrap().gap(px(8.)).children(
@@ -3842,15 +3997,7 @@ impl ScreenshotEditorWindow {
                                     .when(alpha != 0, |this| this.bg(color_to_hsla(value)))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
-                                        this.edit_project(
-                                            move |project| {
-                                                project.background.source =
-                                                    BackgroundSource::Color { value, alpha };
-                                                true
-                                            },
-                                            window,
-                                            cx,
-                                        );
+                                        this.pick_background_color(value, alpha, window, cx);
                                     })),
                             )
                         }),
@@ -3891,8 +4038,8 @@ impl ScreenshotEditorWindow {
                     .flex()
                     .flex_row()
                     .gap(px(20.))
-                    .child(self.render_rgb_input(HexTarget::GradientFrom, from))
-                    .child(self.render_rgb_input(HexTarget::GradientTo, to)),
+                    .child(self.render_rgb_input(HexTarget::GradientFrom, from, cx))
+                    .child(self.render_rgb_input(HexTarget::GradientTo, to, cx)),
             )
             .child(
                 div().flex().flex_row().flex_wrap().gap(px(8.)).children(
@@ -4106,7 +4253,7 @@ impl ScreenshotEditorWindow {
                 ui::Field::plain(&theme, tr::screenshot_editor::style::color())
                     .icon("icons/image.svg")
                     .icon_size(px(16.))
-                    .child(self.render_rgb_input(HexTarget::BorderColor, color)),
+                    .child(self.render_rgb_input(HexTarget::BorderColor, color, cx)),
             )
             .child(
                 ui::Field::plain(&theme, tr::screenshot_editor::style::opacity())
@@ -4595,6 +4742,7 @@ impl ScreenshotEditorWindow {
             .occlude()
             .child(tools.flex_shrink_0().mx_auto());
 
+        let client_caption = ui::needs_client_caption_controls(_window);
         let header = div()
             .relative()
             .flex()
@@ -4604,18 +4752,19 @@ impl ScreenshotEditorWindow {
             .w_full()
             .h(px(HEADER_HEIGHT))
             .px(px(16.))
+            .when(client_caption, |header| header.pr_0().gap(px(8.)))
             .when(cfg!(target_os = "windows"), |header| {
-                header
-                    .pr_0()
-                    .gap(px(8.))
-                    .window_control_area(gpui::WindowControlArea::Drag)
+                header.window_control_area(gpui::WindowControlArea::Drag)
             })
             .flex_shrink_0()
             .border_b_1()
             .border_color(crate::screenshot_canvas::chrome_line(&theme))
             .bg(crate::screenshot_canvas::chrome_bg(&theme))
             .when(!cfg!(target_os = "windows"), |header| {
-                header.child(div().w(px(56.)))
+                header.child(crate::screenshot_canvas::window::title_drag_layer())
+            })
+            .when(cfg!(target_os = "macos"), |header| {
+                header.child(div().w(px(WINDOW_BUTTON_SPACE)).flex_shrink_0())
             })
             .child(tools)
             .child(
@@ -4625,21 +4774,19 @@ impl ScreenshotEditorWindow {
                     .items_center()
                     .gap(px(8.))
                     .pr(px(8.))
-                    .when(cfg!(target_os = "windows"), |actions| {
-                        actions.flex_shrink_0()
-                    })
+                    .when(client_caption, |actions| actions.flex_shrink_0())
                     .child(divider(&theme, 24.))
                     .children((0..3).map(|_| block(36.))),
-            );
-
-        #[cfg(target_os = "windows")]
-        let header = header.child(ui::windows_caption_controls(
-            theme,
-            _window.is_window_active(),
-            _window.is_maximized(),
-            true,
-            true,
-        ));
+            )
+            .when(client_caption, |header| {
+                header.child(ui::windows_caption_controls(
+                    theme,
+                    _window.is_window_active(),
+                    _window.is_maximized(),
+                    true,
+                    true,
+                ))
+            });
 
         div().size_full().flex().flex_col().child(header).child(
             div()
@@ -4738,75 +4885,68 @@ impl Render for ScreenshotEditorWindow {
             self.render_header(window, cx).into_any_element()
         })
         // The crop toolbar replaces the header and its properties row.
-        .children(
-            (!crop_mode)
-                .then(|| self.render_properties_row(cx))
-                .flatten(),
-        )
-        .child(
-            div()
-                .relative()
-                .flex()
-                .flex_row()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .overflow_hidden()
-                .when(self.canvas.background_open && !crop_mode, |this| {
-                    this.child(self.render_background_panel(cx))
-                })
-                .when(!self.canvas.background_open && !crop_mode, |this| {
-                    this.children(self.render_closing_panel(cx))
-                })
-                .when(self.layers_panel_open && !crop_mode, |this| {
-                    this.child(self.render_layers_panel(cx))
-                })
-                .child(if crop_mode {
-                    self.render_crop_canvas(cx)
-                } else {
-                    self.render_preview(cx).into_any_element()
-                })
-                .children(self.render_notice(cx)),
-        )
-        .children(
-            (!crop_mode)
-                .then(|| self.render_annotation_config_bar(cx))
-                .flatten(),
-        )
-        .child(self.render_bottom_bar(window, cx))
-        .children(self.render_annotation_overlays(window, cx))
-        .children(self.render_popover(window, cx))
-        .children(self.render_menu(cx))
-        .children(self.render_canvas_overlays(cx))
-        .children(self.render_canvas_menu(cx))
-        // The crop dialog is a modal over everything except the toasts
-        // (`solid-toast` floats over Kobalte's dialog too).
-        .children(self.render_crop_dialog_overlay(cx))
-        .children(self.render_crop_dialog_drag_layer(cx))
-        .children(self.render_toasts())
-        .when_some(self.active_slider, |root, slider| {
-            root.child(ui::Slider::drag_layer(
-                "screenshot-slider-drag",
-                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                    this.apply_slider(slider, event.position, window, cx);
-                }),
-                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
-                    this.end_slider(cx);
-                }),
-            ))
-        })
-        .when_some(self.panning.map(|drag| drag.button), |root, button| {
-            root.child(ui::Slider::drag_layer_for(
-                "screenshot-pan-drag",
-                button,
-                cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                    this.preview_mouse_move(event, window, cx);
-                }),
-                cx.listener(|this, _: &MouseUpEvent, window, cx| {
-                    this.preview_mouse_up(window, cx);
-                }),
-            ))
-        })
+        .children((!crop_mode).then(|| self.render_properties_row(cx)).flatten())
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .when(self.canvas.background_open && !crop_mode, |this| {
+                        this.child(self.render_background_panel(cx))
+                    })
+                    .when(!self.canvas.background_open && !crop_mode, |this| {
+                        this.children(self.render_closing_panel(cx))
+                    })
+                    .when(self.layers_panel_open && !crop_mode, |this| {
+                        this.child(self.render_layers_panel(cx))
+                    })
+                    .child(if crop_mode {
+                        self.render_crop_canvas(cx)
+                    } else {
+                        self.render_preview(cx).into_any_element()
+                    })
+                    .children(self.render_notice(cx)),
+            )
+            .children((!crop_mode).then(|| self.render_annotation_config_bar(cx)).flatten())
+            .child(self.render_bottom_bar(window, cx))
+            .children(self.render_annotation_overlays(window, cx))
+            .children(self.render_popover(window, cx))
+            .children(self.render_color_picker(cx))
+            .children(self.render_menu(cx))
+            .children(self.render_canvas_overlays(cx))
+            .children(self.render_canvas_menu(cx))
+            // The crop dialog is a modal over everything except the toasts
+            // (`solid-toast` floats over Kobalte's dialog too).
+            .children(self.render_crop_dialog_overlay(cx))
+            .children(self.render_crop_dialog_drag_layer(cx))
+            .children(self.render_toasts())
+            .when_some(self.active_slider, |root, slider| {
+                root.child(ui::Slider::drag_layer(
+                    "screenshot-slider-drag",
+                    cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                        this.apply_slider(slider, event.position, window, cx);
+                    }),
+                    cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                        this.end_slider(cx);
+                    }),
+                ))
+            })
+            .when_some(self.panning.map(|drag| drag.button), |root, button| {
+                root.child(ui::Slider::drag_layer_for(
+                    "screenshot-pan-drag",
+                    button,
+                    cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                        this.preview_mouse_move(event, window, cx);
+                    }),
+                    cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                        this.preview_mouse_up(window, cx);
+                    }),
+                ))
+            })
     }
 }
 
@@ -5316,6 +5456,144 @@ pub(crate) async fn run_renderer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn the_first_custom_colour_is_visible_and_undo_restores_the_plain_capture(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            ScreenshotEditorWindow::new(temp.path().into(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1024.), px(768.)));
+        editor.update(cx, |editor, cx| {
+            editor.ready = true;
+            editor.active_popover = Some(Popover::Background);
+            editor.bg_tab = BgTab::Color;
+            editor.project = crate::screenshot_output::capture_config();
+            editor.history = ProjectHistory::new(editor.project.clone());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let swatch = cx.debug_bounds("screenshot-hex-background-swatch").unwrap();
+        cx.simulate_click(swatch.center(), Default::default());
+        let origin = editor.read_with(cx, |editor, _| editor.color_picker.unwrap().1.origin);
+        cx.simulate_click(origin + gpui::point(px(132.), px(92.)), Default::default());
+        editor.update_in(cx, |editor, window, cx| {
+            assert!(matches!(
+                editor.project.background.source,
+                BackgroundSource::Color {
+                    value: [128, 64, 64],
+                    alpha: 255
+                }
+            ));
+            assert!(editor.project.background.padding > 0.);
+            editor.undo(window, cx);
+            assert!(crate::screenshot_output::is_unstyled(&editor.project));
+            let target = HexTarget::BackgroundColor;
+            editor.sync_hex_inputs(window, cx);
+            editor.on_hex_event(target, &ui::TextInputEvent::Blurred, window, cx);
+            assert!(crate::screenshot_output::is_unstyled(&editor.project));
+            editor.on_hex_event(target, &ui::TextInputEvent::Changed, window, cx);
+            assert!(matches!(
+                editor.project.background.source,
+                BackgroundSource::Color {
+                    value: [255, 255, 255],
+                    alpha: 255
+                }
+            ));
+            assert!(editor.project.background.padding > 0.);
+        });
+    }
+
+    #[gpui::test]
+    fn clicking_a_swatch_opens_the_picker_over_the_style_popover(cx: &mut gpui::TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            ScreenshotEditorWindow::new(temp.path().into(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1024.), px(768.)));
+        editor.update(cx, |editor, cx| {
+            editor.ready = true;
+            editor.active_popover = Some(Popover::Background);
+            editor.bg_tab = BgTab::Color;
+            editor.project.background.source = BackgroundSource::Color {
+                value: [255, 0, 0],
+                alpha: 81,
+            };
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let swatch = cx.debug_bounds("screenshot-hex-background-swatch").unwrap();
+        cx.simulate_click(swatch.center(), Default::default());
+        let origin = editor.read_with(cx, |editor, _| editor.color_picker.unwrap().1.origin);
+        cx.simulate_click(origin + gpui::point(px(132.), px(92.)), Default::default());
+        editor.read_with(cx, |editor, _| {
+            assert!(editor.color_picker.is_some());
+            assert!(editor.color_drag.is_none());
+            assert!(matches!(
+                editor.project.background.source,
+                BackgroundSource::Color {
+                    value: [128, 64, 64],
+                    alpha: 81
+                }
+            ));
+        });
+        cx.simulate_keystrokes("escape");
+        editor.read_with(cx, |editor, _| {
+            assert!(editor.color_picker.is_none());
+            assert!(editor.active_popover == Some(Popover::Background));
+        });
+    }
+
+    #[gpui::test]
+    fn swatches_edit_each_target_and_undo_each_drag(cx: &mut gpui::TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            ScreenshotEditorWindow::new(temp.path().into(), window, cx)
+        });
+        editor.update_in(cx, |editor, window, cx| {
+            for target in HexTarget::ALL {
+                editor.project.background.source = match target {
+                    HexTarget::BackgroundColor | HexTarget::BorderColor => {
+                        BackgroundSource::Color {
+                            value: [17, 23, 19],
+                            alpha: 81,
+                        }
+                    }
+                    _ => BackgroundSource::Gradient {
+                        from: [12, 21, 20],
+                        to: [42, 24, 11],
+                        angle: 45,
+                        noise_intensity: None,
+                        noise_scale: None,
+                        animated: None,
+                        animation_speed: None,
+                    },
+                };
+                editor.history = ProjectHistory::new(editor.project.clone());
+                let before = editor.hex_color(target).unwrap();
+                let picker = ui::ColorPickerSnapshot::new(gpui::point(px(0.), px(0.)), [255, 0, 0]);
+                editor.color_picker = Some((target, picker));
+                editor.color_drag = Some(editor_sidebar::ColorPickerDrag::Field);
+                editor.history.pause();
+                for x in [30., 120., 500.] {
+                    editor.move_color_picker(gpui::point(px(x), px(0.)), window, cx);
+                }
+                editor.close_color_picker();
+                assert_eq!(editor.hex_color(target), Some([255, 0, 0]));
+                editor.sync_hex_inputs(window, cx);
+                assert_eq!(
+                    editor.hex_inputs[&target].read(cx).text(),
+                    editor_sidebar::rgb_to_hex([255, 0, 0])
+                );
+                editor.undo(window, cx);
+                assert_eq!(editor.hex_color(target), Some(before));
+                editor.redo(window, cx);
+                assert_eq!(editor.hex_color(target), Some([255, 0, 0]));
+            }
+        });
+    }
 
     #[test]
     fn plain_aligned_capture_keeps_low_alpha_colors_without_bypassing_styles() {
@@ -6425,37 +6703,42 @@ mod tests {
             let editor = cx.new(|cx| ScreenshotEditorWindow::new(path.clone(), window, cx));
             Shell(editor, project)
         });
-        cx.simulate_resize(size(px(990.), px(503.)));
         let editor = shell.read_with(cx, |shell, _| shell.0.clone());
         editor.update(cx, |editor, _| editor.ready = true);
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear();
-        });
+        for (width, height) in [(990., 503.), (800., 600.)] {
+            cx.simulate_resize(size(px(width), px(height)));
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear();
+            });
 
-        editor.read_with(cx, |editor, _| {
-            let save_as = editor
-                .canvas
-                .anchor(CanvasAnchor::SaveAs)
-                .get()
-                .expect("Save as is laid out");
-            let tools = editor
-                .canvas
-                .anchor(CanvasAnchor::Tools)
-                .get()
-                .expect("the tool row is laid out");
-            assert!(
-                tools.right() <= save_as.left(),
-                "the tools end at {:?}, past Save as at {:?}",
-                tools.right(),
-                save_as.left()
-            );
-            assert!(
-                tools.left() >= px(72.),
-                "the tools start under the traffic lights at {:?}",
-                tools.left()
-            );
-        });
+            editor.read_with(cx, |editor, _| {
+                let tools = editor
+                    .canvas
+                    .anchor(CanvasAnchor::Tools)
+                    .get()
+                    .expect("the tool row is laid out");
+                let inset = if cfg!(target_os = "macos") { 84. } else { 16. };
+                assert!(
+                    tools.left() >= px(inset),
+                    "the tools start inside the left header inset at {:?}",
+                    tools.left()
+                );
+                if width == 990. {
+                    let save_as = editor
+                        .canvas
+                        .anchor(CanvasAnchor::SaveAs)
+                        .get()
+                        .expect("Save as is laid out");
+                    assert!(
+                        tools.right() <= save_as.left(),
+                        "the tools end at {:?}, past Save as at {:?}",
+                        tools.right(),
+                        save_as.left()
+                    );
+                }
+            });
+        }
     }
 
     #[cfg(target_os = "linux")]
